@@ -710,7 +710,7 @@ function PrepView({ classes, openClass, setOpenClass, onPractice }) {
   return (
     <div>
       <p style={{ fontSize: 11, color: C.textM, lineHeight: 1.6, marginBottom: 12 }}>
-        Five bilingual B2 classes from Global Careers by Testbook. Tap a class to study it, tap any <b style={{ color: C.blue }}>German</b> 🔊 to hear it, then practise the same questions in a mock interview.
+        {classes.length} bilingual B2 classes from Global Careers by Testbook. Tap a class to study it, tap any <b style={{ color: C.blue }}>German</b> 🔊 to hear it, then practise the same questions in a mock interview.
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
         {classes.map(c => (
