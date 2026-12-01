@@ -275,10 +275,13 @@ export default function InterviewPage({ user, completedTopics, onAddScore }) {
 
   useEffect(() => stopAll, [])
 
+  // Gate the mock interviews behind completing A1 + A2 curriculum topics.
+  // Temporarily disabled — flip MOCK_LOCK_ENABLED back to true to re-apply the rule.
+  const MOCK_LOCK_ENABLED = false
   const requiredTopics = [...CURRICULUM.A1, ...CURRICULUM.A2]
   const totalTopics = requiredTopics.length
   const doneRequired = requiredTopics.filter(t => completedTopics?.includes(t.id)).length
-  const isUnlocked = doneRequired >= totalTopics
+  const isUnlocked = !MOCK_LOCK_ENABLED || doneRequired >= totalTopics
 
   // Questions are normalized to objects: { q, qEn?, focus?, group? }.
   function beginSession(sel) {
