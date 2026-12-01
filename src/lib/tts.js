@@ -224,10 +224,11 @@ async function fetchBuffer(ctx, text) {
   return trimBuffer(ctx, decoded)
 }
 
-function playBuffer(ctx, buf, { onStart, onEnd } = {}) {
+function playBuffer(ctx, buf, { onStart, onEnd, rate = 1 } = {}) {
   stopSource()
   const src = ctx.createBufferSource()
   src.buffer = buf
+  try { src.playbackRate.value = rate } catch { /* some engines refuse */ }
   src.connect(ctx.destination)
   src.onended = () => { if (currentSource === src) currentSource = null; onEnd?.() }
   currentSource = src
@@ -238,14 +239,14 @@ function playBuffer(ctx, buf, { onStart, onEnd } = {}) {
 // Speak arbitrary German text now. Returns a promise that resolves once playback
 // has started (or rejects / falls back if synthesis is unavailable).
 export async function speakOnDemand(text, opts = {}) {
-  const { onStart, onEnd, onFail } = opts
+  const { onStart, onEnd, onFail, rate = 1 } = opts
   const clean = String(text || '').replace(/<[^>]+>/g, '').replace(/[*_`]+/g, '').trim()
   if (!clean) { onFail?.('empty'); return }
   stopAll()
   const ctx = getCtx()
   if (!ctx || !LLM_KEY) {
     // Fallback: the browser speech engine (desktop only; absent in WebView).
-    const started = speakDe(clean, 0.9, { onStart, onEnd, onFail: () => onFail?.('unavailable') })
+    const started = speakDe(clean, 0.9 * rate, { onStart, onEnd, onFail: () => onFail?.('unavailable') })
     if (!started && !ttsAvailable()) onFail?.('unavailable')
     return
   }
@@ -254,7 +255,7 @@ export async function speakOnDemand(text, opts = {}) {
     if (!entry) { entry = fetchBuffer(ctx, clean); bufCache.set(clean, entry) }
     const buf = await entry
     bufCache.set(clean, buf)   // store resolved buffer
-    playBuffer(ctx, buf, { onStart, onEnd })
+    playBuffer(ctx, buf, { onStart, onEnd, rate })
   } catch (e) {
     bufCache.delete(clean)
     const started = speakDe(clean, 0.9, { onStart, onEnd, onFail: () => onFail?.('error') })

@@ -1394,7 +1394,206 @@ export const PREP_CLASSES = [
       'Week 5 complete — come to Class 16 (Week 6) ready for online interview etiquette II.',
     ],
   },
+
+  {
+    id: 'c16', n: 16,
+    title: 'Online Interview Etiquette II — Rapport & Troubleshooting',
+    subtitle: 'Rapport & Technikprobleme',
+    level: 'B2',
+    objectives: [
+      'Build warmth and rapport through a screen.',
+      'Speak clearly on video — pace, pauses and turn-taking.',
+      'Manage nerves, silence and connection problems calmly, in German.',
+      'Use notes discreetly and close the interview professionally.',
+    ],
+    sections: [
+      { type: 'list', h: 'Building virtual rapport (Rapport aufbauen)', items: [
+        'Smile and show genuine energy.',
+        'Look at the camera lens to create real "eye contact".',
+        'Show you’re listening: nod, a brief "mhm", a short acknowledgment.',
+        'Match the interviewer’s professional, formal tone; use their name and thank them.',
+      ] },
+      { type: 'list', h: 'Speaking on video (Sprechen am Bildschirm)', items: [
+        'Speak a little slower and clearer than in person — audio can lag.',
+        'Use pauses; let the interviewer finish before you respond.',
+        'Avoid talking over them — wait a beat after they stop.',
+        'Keep answers structured and concise; don’t ramble.',
+      ] },
+      { type: 'list', h: 'Managing nerves & silence (Nervosität & Stille)', items: [
+        'Nerves are normal — preparation and practice reduce them.',
+        'Breathe before answering; a short pause to think is fine.',
+        'Buy time well: "Das ist eine gute Frage, lassen Sie mich kurz überlegen."',
+        'Silence feels longer on video than it is — stay calm. If you blank, ask them to rephrase.',
+      ] },
+      { type: 'ref', h: 'Handling connection issues (Technikprobleme)', items: [
+        ['Ruhig bleiben', 'tech problems happen and are not held against you'],
+        ['Unterbrechung ansprechen', '"Entschuldigung, die Verbindung war kurz unterbrochen."'],
+        ['Um Wiederholung bitten', '"Könnten Sie das bitte wiederholen?"'],
+        ['Bandbreite sparen', 'turn video off briefly if the audio is breaking up'],
+        ['Wieder einwählen', 'keep the link / number ready to rejoin or switch to phone'],
+      ] },
+      { type: 'list', h: 'Notes & closing (Notizen & Abschluss)', items: [
+        'Using notes: a few bullet points near the lens are fine — never read answers aloud.',
+        'Note your strengths, 2–3 questions to ask, and a few hospital facts.',
+        'Closing: thank them for their time and briefly restate your motivation.',
+        'Ask the next steps: "Wie sind die nächsten Schritte?"',
+        'End warmly and wait for the interviewer to end the call.',
+      ] },
+      { type: 'check', h: 'The dry-run checklist (Generalprobe)', items: [
+        'Full practice call done with a friend',
+        'Rapport tested: smile, lens eye-contact, listening cues',
+        'Connection-drop recovery phrase practised',
+        '2–3 questions + a closing statement ready',
+        'Note card prepared (bullets, not scripts)',
+        'Recording reviewed and self-corrected',
+      ] },
+      { type: 'list', h: '✅ Do', items: [
+        'Look at the lens; smile and show energy.',
+        'Speak slightly slower; use pauses.',
+        'Pause before answering.',
+        'Stay calm if the tech fails.',
+        'Thank them and confirm next steps.',
+        'Keep notes as bullets, near the lens.',
+      ] },
+      { type: 'list', h: '🚫 Don’t', items: [
+        'Talk over the interviewer.',
+        'Read answers from a script.',
+        'Panic at a dropped connection.',
+        'Ramble on in long answers.',
+        'Leave the call abruptly.',
+        'Show flat, low energy.',
+      ] },
+    ],
+    qa: [],
+    phrases: [
+      ['Entschuldigung, die Verbindung war kurz unterbrochen.', 'Sorry, the connection broke briefly.'],
+      ['Könnten Sie das bitte noch einmal wiederholen?', 'Could you please repeat that?'],
+      ['Hören Sie mich jetzt besser?', 'Can you hear me better now?'],
+      ['Lassen Sie mich kurz überlegen.', 'Let me think for a moment.'],
+      ['Wie sind die nächsten Schritte?', 'What are the next steps?'],
+      ['Vielen Dank für das Gespräch. Ich freue mich auf Ihre Rückmeldung.', 'Thank you for the conversation. I look forward to your feedback.'],
+    ],
+    homework: [
+      'Do a complete dry-run video call with a friend and self-review.',
+      'Memorise the problem & closing phrases.',
+      'Prepare your note card (bullets only).',
+      'Come to Class 17 ready for your first full mock interview.',
+    ],
+  },
 ]
+
+// ── Full & advanced mock interviews (Class 17 & 18) ───────────────────────────
+// These are structured, phased mock scripts. The interviewer asks each question
+// (spoken aloud via TTS); the student answers; feedback is scored against RUBRIC.
+// qEn = English gloss, focus = a one-line coaching hint revealed on demand.
+export const RUBRIC = [
+  ['Sprache', 'B2 fluency, grammar, pronunciation, clarity'],
+  ['Fachwissen', 'clinical correctness and concrete detail'],
+  ['Struktur', 'organised, to-the-point answers'],
+  ['Auftreten', 'confidence, energy, composure'],
+  ['Online-Etikette', 'lens eye-contact, rapport, calm with tech'],
+  ['Motivation', 'genuine, specific, with good closing questions'],
+]
+
+export const READINESS = [
+  'Documents ready (passport, certificates, Anerkennung)',
+  'Tech setup tested (camera, mic, internet, backup)',
+  'Self-introduction polished (90 seconds)',
+  'Clinical answers solid (5R, BLS, hygiene, vitals)',
+  'Behavioural answers ready (strengths, weakness, stress)',
+  'Motivation + hospital research done',
+  '2–3 questions to ask + a closing statement',
+  'Mindset calm and confident',
+]
+
+export const MOCK_SCRIPTS = {
+  full: {
+    key: 'full', n: 17,
+    title: 'Full Mock Interview',
+    subtitle: '18 questions · 5 phases',
+    desc: 'The complete realistic interview, start to finish — the interviewer asks, you answer.',
+    howTo: [
+      'Do it in one go, on camera, using the formal "Sie".',
+      'Use your own answers from the prep classes — don’t read them.',
+      'Aim for about 10 minutes; speak in complete sentences.',
+    ],
+    groups: [
+      { label: 'Phase 1 — Greeting & Self-Introduction', qs: [
+        { q: 'Guten Tag! Schön, dass Sie da sind. Wie geht es Ihnen?', qEn: 'Good day! Nice to have you here. How are you?', focus: 'Warm, polite warm-up; short and friendly.' },
+        { q: 'Stellen Sie sich bitte kurz vor.', qEn: 'Please introduce yourself briefly.', focus: 'Your 60–90 second self-introduction, ending on motivation.' },
+        { q: 'Warum haben Sie sich für den Pflegeberuf entschieden?', qEn: 'Why did you choose nursing?', focus: 'Genuine vocation, not just job security.' },
+      ] },
+      { label: 'Phase 2 — Education & Experience', qs: [
+        { q: 'Welchen Abschluss haben Sie und wie ist Ihre Ausbildung aufgebaut?', qEn: 'What qualification do you have and how is your training structured?', focus: 'Map BSc/GNM to German terms; name a few subjects.' },
+        { q: 'In welchen Fachbereichen haben Sie bisher gearbeitet?', qEn: 'In which specialist areas have you worked?', focus: 'Departments + a transferable skill (prioritising, teamwork).' },
+        { q: 'Wie weit sind Sie mit der Anerkennung?', qEn: 'How far are you with the recognition process?', focus: 'Use the Anerkennung vocabulary; state your status clearly.' },
+      ] },
+      { label: 'Phase 3 — Clinical Questions', qs: [
+        { q: 'Beschreiben Sie einen typischen Arbeitstag auf Ihrer Station.', qEn: 'Describe a typical working day on your ward.', focus: 'Follow the shift order: Übergabe → care → vitals → meds → documentation.' },
+        { q: 'Was ist die 5-R-Regel bei der Medikamentengabe?', qEn: 'What is the 5R rule for medication administration?', focus: 'Name all five Rs; add the 6th (documentation).' },
+        { q: 'Was tun Sie, wenn ein Patient einen Herzstillstand erleidet?', qEn: 'What do you do if a patient suffers a cardiac arrest?', focus: 'BLS sequence + CPR figures (100–120/min, 30:2).' },
+        { q: 'Wie gehen Sie mit einem ängstlichen oder aufgebrachten Patienten um?', qEn: 'How do you handle an anxious or agitated patient?', focus: 'Calm, empathetic, de-escalating communication; safety first.' },
+        { q: 'Warum ist die Händehygiene so wichtig?', qEn: 'Why is hand hygiene so important?', focus: 'Most effective measure; WHO 5 moments / 6 steps.' },
+      ] },
+      { label: 'Phase 4 — Teamwork & Personality', qs: [
+        { q: 'Welche Rolle spielt Teamarbeit für Sie?', qEn: 'What role does teamwork play for you?', focus: 'Link teamwork to patient safety and reliability.' },
+        { q: 'Was sind Ihre größten Stärken?', qEn: 'What are your greatest strengths?', focus: '2–3 strengths, each tied to a nursing example.' },
+        { q: 'Wie gehen Sie mit Stress um?', qEn: 'How do you cope with stress?', focus: 'A method: prioritise, delegate, communicate; plus balance.' },
+      ] },
+      { label: 'Phase 5 — Motivation & Closing', qs: [
+        { q: 'Warum möchten Sie in unserem Krankenhaus arbeiten?', qEn: 'Why do you want to work in our hospital?', focus: 'Research the hospital; one specific reason tied to you.' },
+        { q: 'Wo sehen Sie sich in fünf Jahren?', qEn: 'Where do you see yourself in five years?', focus: 'Stability + growth: C1, further training, staying long term.' },
+        { q: 'Gibt es etwas, das Sie zum Abschluss sagen möchten?', qEn: 'Is there anything you would like to say to close?', focus: 'Thank them, restate interest and motivation, close with confidence.' },
+        { q: 'Haben Sie noch Fragen an uns?', qEn: 'Do you have any questions for us?', focus: 'Always have 2–3 ready: onboarding, mentoring, development.' },
+      ] },
+    ],
+  },
+  pressure: {
+    key: 'pressure', n: 18,
+    title: 'Advanced / Pressure Mock',
+    subtitle: '12 tough questions · 3 blocks',
+    desc: 'Harder questions that test how you think and stay calm under pressure. Do this after the Full Mock.',
+    howTo: [
+      'For scenarios, think out loud: what you would do, step by step, and why.',
+      'A hard question is not an attack — stay calm, reason clearly, don’t get defensive.',
+      'Finish with the readiness checklist and the interview-day mindset.',
+    ],
+    groups: [
+      { label: 'Block A — Situational Scenarios', qs: [
+        { q: 'Was würden Sie tun, wenn ein Arzt eine Anordnung gibt, die Ihnen unsicher erscheint?', qEn: 'What would you do if a doctor gives an order that seems unsafe to you?', focus: 'Respectful but clear: Rücksprache with the doctor, patient safety first, document.' },
+        { q: 'Was würden Sie tun, wenn ein Patient die Einnahme seiner Medikamente verweigert?', qEn: '…a patient refuses to take their medication?', focus: 'Respect autonomy, inform of consequences, never force, tell the doctor, document.' },
+        { q: 'Was würden Sie tun, wenn Sie bemerken, dass eine Kollegin einen Fehler gemacht hat?', qEn: '…you notice a colleague has made a mistake?', focus: 'Patient safety first; address openly and respectfully; open Fehlerkultur, no blame.' },
+        { q: 'Was würden Sie tun, wenn zwei Patienten gleichzeitig dringend Ihre Hilfe brauchen?', qEn: '…two patients urgently need your help at once?', focus: 'Prioritise by urgency/severity; call for help; stay calm and systematic.' },
+        { q: 'Was würden Sie tun, wenn ein Angehöriger sehr aufgebracht ist und Sie beschuldigt?', qEn: '…a relative is very upset and accuses you?', focus: 'Stay calm, listen, de-escalate, show empathy; involve a senior if needed; don’t take it personally.' },
+      ] },
+      { label: 'Block B — Probing', qs: [
+        { q: 'Sie haben gesagt, Sie seien belastbar. Können Sie ein konkretes Beispiel nennen?', qEn: 'You said you’re resilient. Can you give a concrete example?', focus: 'Have a real example ready: situation → action → outcome.' },
+        { q: 'Was war die schwierigste Situation Ihrer Laufbahn und was haben Sie daraus gelernt?', qEn: 'What was the hardest situation of your career and what did you learn?', focus: 'A genuine challenge, framed with reflection and growth.' },
+        { q: 'Warum sollten wir Sie und nicht eine andere Bewerberin einstellen?', qEn: 'Why should we hire you and not another candidate?', focus: 'A confident, specific pitch: strengths, experience, motivation, fit.' },
+      ] },
+      { label: 'Block C — Pressure & Closing', qs: [
+        { q: 'Was tun Sie, wenn Ihr Deutsch im Arbeitsalltag doch nicht ausreicht?', qEn: 'What if your German isn’t enough in daily work?', focus: 'Honest + proactive: ask, confirm understanding, keep learning (C1), use the team.' },
+        { q: 'Was ist Ihre größte Schwäche — und bitte nennen Sie eine echte.', qEn: 'Your biggest weakness — and please name a real one.', focus: 'A genuine, non-fatal weakness and how you are improving it.' },
+        { q: 'Wie gehen Sie damit um, wenn Sie sich in Deutschland einsam fühlen?', qEn: 'How do you cope if you feel lonely in Germany?', focus: 'Healthy coping: routines, community, colleagues, networks — realistic and resilient.' },
+        { q: 'Haben Sie noch Fragen an uns?', qEn: 'Do you have any questions for us?', focus: '2–3 intelligent questions for a strong final impression.' },
+      ] },
+    ],
+    tips: [
+      'Ruhig bleiben — a follow-up is interest, not an attack.',
+      'Bei der Sache bleiben — stick to facts and patient safety.',
+      'Begründen — justify your answer with clear reasoning.',
+      'Zugeben, wenn nötig — admit if you don’t know, and say how you’d find out.',
+      'Nicht defensiv werden — expand your answer, don’t retreat.',
+    ],
+    mindset: [
+      'Sleep well, eat, and log in five minutes early.',
+      'Breathe — it is a professional conversation, not an interrogation.',
+      'Be yourself and let your motivation show.',
+      'A hard question is normal — stay calm and think before answering.',
+      'You have prepared thoroughly over six weeks — trust that preparation.',
+    ],
+  },
+}
 
 // All curated interview questions (German) from the prep classes — feeds the
 // "📋 Prep-based" mock interview that practises exactly what the classes teach.

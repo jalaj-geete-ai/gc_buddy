@@ -4,7 +4,7 @@ import { PBar, Btn, Spin, Badge } from '../components/UI'
 import { ai } from '../lib/gemini'
 import { trackEvent } from '../lib/supabase'
 import { speakOnDemand, stopAll } from '../lib/tts'
-import { PREP_CLASSES, PREP_QUESTIONS } from '../lib/interviewPrep'
+import { PREP_CLASSES, PREP_QUESTIONS, MOCK_SCRIPTS, RUBRIC, READINESS } from '../lib/interviewPrep'
 
 // Tap-to-hear German chip (on-demand TTS, works in the Android WebView).
 function Say({ text, children, style }) {
@@ -268,6 +268,9 @@ export default function InterviewPage({ user, completedTopics, onAddScore }) {
   const [typeLabel, setTypeLabel] = useState('')
   const [activePool, setActivePool] = useState(null)
   const [openClass, setOpenClass] = useState(null)   // expanded prep class id
+  const [scripted, setScripted] = useState(null)     // MOCK_SCRIPTS entry for Full/Pressure mocks
+  const [listenOnly, setListenOnly] = useState(false)// hide the question text, hear only
+  const [showHint, setShowHint] = useState(false)    // reveal the Focus hint for the current question
   const recRef = useRef(null)
 
   useEffect(() => stopAll, [])
@@ -277,16 +280,30 @@ export default function InterviewPage({ user, completedTopics, onAddScore }) {
   const doneRequired = requiredTopics.filter(t => completedTopics?.includes(t.id)).length
   const isUnlocked = doneRequired >= totalTopics
 
+  // Questions are normalized to objects: { q, qEn?, focus?, group? }.
+  function beginSession(sel) {
+    setQs(sel); setCur(0); setAnswers([]); setListenOnly(false); setShowHint(false)
+    setFeedback(null); setTranscript(''); setTextAns(''); setPhase('interview')
+    setTimeout(() => speakDE(sel[0].q), 400)
+  }
+
   function startInterview(t, count = 5, pool = null, label = null) {
     const bank = pool || QB[t] || []
     if (!bank.length) return
-    const sel = [...bank].sort(() => Math.random() - 0.5).slice(0, Math.min(count, bank.length))
-    setType(t); setActivePool(bank)
+    const sel = [...bank].sort(() => Math.random() - 0.5).slice(0, Math.min(count, bank.length)).map(q => ({ q }))
+    setType(t); setActivePool(bank); setScripted(null)
     setTypeLabel(label || (TYPES.find(x => x.id === t)?.title.replace(/^\S+\s/, '') || 'Interview'))
-    setQs(sel); setCur(0); setAnswers([])
-    setFeedback(null); setTranscript(''); setTextAns(''); setPhase('interview')
-    setTimeout(() => speakDE(sel[0]), 400)
+    beginSession(sel)
     trackEvent(user?.rollNumber, 'interview_start', 'interview', t, user?.level)
+  }
+
+  // Structured, phased mock (Class 17 full / Class 18 pressure).
+  function startScripted(key) {
+    const s = MOCK_SCRIPTS[key]; if (!s) return
+    const sel = s.groups.flatMap(g => g.qs.map(x => ({ ...x, group: g.label })))
+    setType(key); setActivePool(null); setScripted(s); setTypeLabel(s.title)
+    beginSession(sel)
+    trackEvent(user?.rollNumber, 'interview_start', 'interview', key, user?.level)
   }
 
   // Practise the exact questions of one prep class.
@@ -294,7 +311,7 @@ export default function InterviewPage({ user, completedTopics, onAddScore }) {
     startInterview(cls.id, qCount, cls.qa.map(x => x.q), `Prep · Class ${cls.n}`)
   }
 
-  function speakDE(text) { speakOnDemand(text) }
+  function speakDE(text, rate = 1) { speakOnDemand(text, { rate }) }
 
   function startRec() {
     if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
@@ -312,24 +329,26 @@ export default function InterviewPage({ user, completedTopics, onAddScore }) {
 
   function submitAns() {
     const ans = textMode ? (textAns || '(No answer)') : (transcript || '(No answer)')
-    const na = [...answers, { q: qs[cur], a: ans }]
-    setAnswers(na); setTranscript(''); setTextAns('')
+    const cq = qs[cur] || {}
+    const na = [...answers, { q: cq.q, a: ans, focus: cq.focus }]
+    setAnswers(na); setTranscript(''); setTextAns(''); setShowHint(false)
     if (cur + 1 >= qs.length) { setPhase('feedback'); getFeedback(na) }
-    else { setCur(c => c + 1); setTimeout(() => speakDE(qs[cur + 1]), 300) }
+    else { setCur(c => c + 1); setTimeout(() => speakDE(qs[cur + 1].q), 300) }
   }
 
   async function getFeedback(allAns) {
     setLoading(true)
     const qa = allAns.map((a, i) => `Q${i + 1}: ${a.q}\nA: ${a.a}`).join('\n\n')
-    const sys = 'German language coach for Indian nurses. Respond ONLY valid JSON: {"overall_score":0-100,"strengths":["s1","s2"],"improvements":["a1","a2"],"corrections":[{"said":"x","better":"y"}],"next_steps":["n1","n2"]}'
-    const r = await ai([{ role: 'user', content: `Evaluate these German nursing interview answers:\n\n${qa}` }], sys, 700)
+    const areas = RUBRIC.map(r => r[0])
+    const sys = `You are a German nursing-interview coach for Indian nurses. Score the candidate's answers out of 100 overall and on each rubric area. Respond ONLY valid JSON: {"overall_score":0-100,"areas":{${areas.map(a => `"${a}":0-100`).join(',')}},"strengths":["s1","s2"],"improvements":["a1","a2"],"corrections":[{"said":"x","better":"y"}],"next_steps":["n1","n2"]}. Areas: Sprache=German fluency/grammar/clarity, Fachwissen=clinical correctness, Struktur=organised answers, Auftreten=confidence, Online-Etikette=professional manner, Motivation=genuine & specific.`
+    const r = await ai([{ role: 'user', content: `Evaluate these German nursing interview answers:\n\n${qa}` }], sys, 1000)
     try {
       const d = JSON.parse(r.replace(/```json|```/g, '').trim())
       setFeedback(d)
       onAddScore && onAddScore(d.overall_score)
       trackEvent(user?.rollNumber, 'interview_complete', 'interview', type, user?.level, d.overall_score)
     } catch {
-      setFeedback({ overall_score: 72, strengths: ['Completed all questions', 'Good effort'], improvements: ['Expand German vocabulary', 'Practice longer sentences'], corrections: [], next_steps: ['Practice daily with GC Buddy', 'Review B1 grammar'] })
+      setFeedback({ overall_score: 72, areas: {}, strengths: ['Completed all questions', 'Good effort'], improvements: ['Expand German vocabulary', 'Practice longer sentences'], corrections: [], next_steps: ['Practice daily with GC Buddy', 'Review B1 grammar'] })
     }
     setLoading(false)
   }
@@ -373,6 +392,35 @@ export default function InterviewPage({ user, completedTopics, onAddScore }) {
             <div style={{ background: C.greenL, border: `1px solid ${C.green}44`, borderRadius: 10, padding: '9px 13px', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 7 }}>
               <span>🏆</span><span style={{ fontSize: 12, color: C.green, fontWeight: 600 }}>All topics complete! Mock interviews unlocked.</span>
             </div>
+
+            {/* Full / Pressure scripted mocks (Class 17 & 18) */}
+            <div style={{ fontSize: 10, fontWeight: 700, color: C.textS, letterSpacing: '.07em', marginBottom: 7 }}>FULL MOCK INTERVIEWS · THE INTERVIEWER SPEAKS</div>
+            {[['full', '🎬', C.navy], ['pressure', '🔥', C.red]].map(([key, icon, col]) => {
+              const s = MOCK_SCRIPTS[key]
+              const nq = s.groups.reduce((a, g) => a + g.qs.length, 0)
+              return (
+                <div key={key} onClick={() => startScripted(key)}
+                  style={{ background: `linear-gradient(135deg,${col},${col}cc)`, borderRadius: 13, padding: '15px', marginBottom: 10, cursor: 'pointer', color: '#fff' }}
+                  onMouseEnter={e => e.currentTarget.style.boxShadow = C.shM}
+                  onMouseLeave={e => e.currentTarget.style.boxShadow = 'none'}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div style={{ fontSize: 26 }}>{icon}</div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 800, fontSize: 14 }}>{s.title}</div>
+                      <div style={{ fontSize: 10.5, opacity: .85, marginTop: 1 }}>{s.desc}</div>
+                    </div>
+                    <span style={{ fontSize: 16, flexShrink: 0 }}>→</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 9, flexWrap: 'wrap' }}>
+                    <span style={{ background: 'rgba(255,255,255,.2)', fontSize: 9, fontWeight: 700, padding: '2px 8px', borderRadius: 10 }}>{nq} questions</span>
+                    <span style={{ background: 'rgba(255,255,255,.2)', fontSize: 9, fontWeight: 700, padding: '2px 8px', borderRadius: 10 }}>{s.subtitle.split(' · ')[1] || 'scored'}</span>
+                    <span style={{ background: 'rgba(255,255,255,.2)', fontSize: 9, fontWeight: 700, padding: '2px 8px', borderRadius: 10 }}>🔊 spoken · 🎧 listen mode</span>
+                  </div>
+                </div>
+              )
+            })}
+
+            <div style={{ fontSize: 10, fontWeight: 700, color: C.textS, letterSpacing: '.07em', margin: '14px 0 7px' }}>QUICK PRACTICE · PICK A CATEGORY</div>
 
             {/* Question count picker */}
             <div style={{ background: '#fff', borderRadius: 11, border: `1px solid ${C.border}`, padding: '11px 13px', marginBottom: 12 }}>
@@ -427,24 +475,59 @@ export default function InterviewPage({ user, completedTopics, onAddScore }) {
 
   // ── INTERVIEW SCREEN ──
   if (phase === 'interview') {
+    const Q = qs[cur] || {}
     return (
       <div style={{ flex: 1, overflow: 'auto', padding: '16px 18px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, alignItems: 'center' }}>
-          <Btn label="← Back" onClick={() => { setPhase('select'); stopAll() }} variant="ghost" size="sm" />
+          <Btn label="← Back" onClick={() => { stopAll(); setPhase('select') }} variant="ghost" size="sm" />
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontSize: 10, color: C.textS }}>Q{cur + 1} / {qs.length}</div>
             <div style={{ fontSize: 9, color: C.textS }}>{typeLabel}</div>
           </div>
         </div>
-        <PBar pct={(cur / qs.length) * 100} h={4} style={{ marginBottom: 13 }} />
+        <PBar pct={(cur / qs.length) * 100} h={4} style={{ marginBottom: 10 }} />
 
-        {/* Question */}
-        <div style={{ background: `linear-gradient(135deg,${C.navy},${C.navyM})`, borderRadius: 14, padding: '20px 18px', marginBottom: 13, textAlign: 'center' }}>
-          <div style={{ fontSize: 9, fontWeight: 700, color: 'rgba(255,255,255,.35)', letterSpacing: '.1em', marginBottom: 7 }}>FRAGE {cur + 1} VON {qs.length}</div>
-          <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', lineHeight: 1.6, marginBottom: 12 }}>{qs[cur]}</div>
-          <Btn label="🔊 Wiederholen" onClick={() => speakDE(qs[cur])} variant="outline" size="sm"
-            style={{ color: '#fff', borderColor: 'rgba(255,255,255,.3)', fontSize: 11 }} />
+        {/* Phase / block label (scripted mocks) */}
+        {Q.group && (
+          <div style={{ fontSize: 10, fontWeight: 700, color: C.blue, background: C.blueL, borderRadius: 8, padding: '5px 10px', marginBottom: 8, textAlign: 'center' }}>{Q.group}</div>
+        )}
+
+        {/* Question — the interviewer "speaks" it */}
+        <div style={{ background: `linear-gradient(135deg,${C.navy},${C.navyM})`, borderRadius: 14, padding: '20px 18px', marginBottom: 11, textAlign: 'center' }}>
+          <div style={{ fontSize: 9, fontWeight: 700, color: 'rgba(255,255,255,.35)', letterSpacing: '.1em', marginBottom: 7 }}>🎙️ DER INTERVIEWER FRAGT · FRAGE {cur + 1} VON {qs.length}</div>
+          {!listenOnly ? (
+            <>
+              <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', lineHeight: 1.6, marginBottom: Q.qEn ? 5 : 12 }}>{Q.q}</div>
+              {Q.qEn && <div style={{ fontSize: 11, color: 'rgba(255,255,255,.5)', fontStyle: 'italic', marginBottom: 12 }}>{Q.qEn}</div>}
+            </>
+          ) : (
+            <div style={{ fontSize: 13, color: 'rgba(255,255,255,.7)', lineHeight: 1.6, marginBottom: 12, padding: '10px 0' }}>🎧 Hören Sie gut zu und antworten Sie auf Deutsch.<br /><span style={{ fontSize: 10, opacity: .7 }}>(listening mode — the text is hidden)</span></div>
+          )}
+          <div style={{ display: 'flex', gap: 6, justifyContent: 'center', flexWrap: 'wrap' }}>
+            <Btn label="🔊 Wiederholen" onClick={() => speakDE(Q.q)} variant="outline" size="sm" style={{ color: '#fff', borderColor: 'rgba(255,255,255,.3)', fontSize: 11 }} />
+            <Btn label="🐢 Langsam" onClick={() => speakDE(Q.q, 0.78)} variant="outline" size="sm" style={{ color: '#fff', borderColor: 'rgba(255,255,255,.3)', fontSize: 11 }} />
+            <button onClick={() => setListenOnly(v => !v)}
+              style={{ padding: '5px 11px', borderRadius: 7, border: `1.5px solid ${listenOnly ? '#fff' : 'rgba(255,255,255,.3)'}`, background: listenOnly ? '#fff' : 'transparent', color: listenOnly ? C.navy : '#fff', fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+              🎧 Nur hören
+            </button>
+          </div>
         </div>
+
+        {/* Focus hint — revealed on demand so the mock stays realistic */}
+        {Q.focus && (
+          <div style={{ marginBottom: 10 }}>
+            {!showHint ? (
+              <button onClick={() => setShowHint(true)}
+                style={{ width: '100%', padding: '8px', borderRadius: 8, border: `1.5px dashed ${C.amber}66`, background: C.amberL, color: C.amber, fontSize: 11, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                💡 Tipp anzeigen
+              </button>
+            ) : (
+              <div style={{ background: C.amberL, border: `1px solid ${C.amber}44`, borderRadius: 8, padding: '9px 12px', fontSize: 11.5, color: C.textM, lineHeight: 1.5 }}>
+                <b style={{ color: C.amber }}>💡 Worauf es ankommt: </b>{Q.focus}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Input mode toggle */}
         <div style={{ display: 'flex', gap: 5, marginBottom: 10 }}>
@@ -531,6 +614,27 @@ export default function InterviewPage({ user, completedTopics, onAddScore }) {
               </div>
             </div>
 
+            {/* 6-area rubric scores */}
+            {feedback.areas && Object.keys(feedback.areas).length > 0 && (
+              <div style={{ background: '#fff', borderRadius: 12, border: `1px solid ${C.border}`, padding: '12px 14px' }}>
+                <div style={{ fontSize: 10, fontWeight: 700, color: C.textS, letterSpacing: '.07em', marginBottom: 9 }}>BEWERTUNG · 6 BEREICHE</div>
+                {RUBRIC.map(([area, desc]) => {
+                  const v = Math.max(0, Math.min(100, Math.round(Number(feedback.areas[area]) || 0)))
+                  const col = v >= 75 ? C.green : v >= 50 ? C.amber : C.red
+                  return (
+                    <div key={area} style={{ marginBottom: 9 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 3 }}>
+                        <span style={{ fontSize: 11.5, fontWeight: 700, color: C.navy }}>{area}</span>
+                        <span style={{ fontSize: 11, fontWeight: 700, color: col }}>{v}</span>
+                      </div>
+                      <PBar pct={v} color={col} h={6} />
+                      <div style={{ fontSize: 9.5, color: C.textS, marginTop: 2 }}>{desc}</div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+
             {/* Q&A Review */}
             <div style={{ background: '#fff', borderRadius: 12, border: `1px solid ${C.border}`, padding: '12px 14px' }}>
               <div style={{ fontSize: 10, fontWeight: 700, color: C.textS, letterSpacing: '.07em', marginBottom: 8 }}>IHRE ANTWORTEN</div>
@@ -538,6 +642,7 @@ export default function InterviewPage({ user, completedTopics, onAddScore }) {
                 <div key={i} style={{ marginBottom: 10, paddingBottom: 10, borderBottom: i < answers.length - 1 ? `1px solid ${C.border}` : 'none' }}>
                   <div style={{ fontSize: 10, fontWeight: 600, color: C.navy, marginBottom: 3 }}>Q{i + 1}: {a.q}</div>
                   <div style={{ fontSize: 10, color: C.textM, background: C.surfAlt, borderRadius: 6, padding: '6px 8px', fontStyle: 'italic' }}>{a.a}</div>
+                  {a.focus && <div style={{ fontSize: 9.5, color: C.amber, marginTop: 3 }}>💡 {a.focus}</div>}
                 </div>
               ))}
             </div>
@@ -569,9 +674,29 @@ export default function InterviewPage({ user, completedTopics, onAddScore }) {
               {feedback.next_steps?.map((s, i) => <div key={i} style={{ fontSize: 11, color: C.textM, marginBottom: 3 }}>→ {s}</div>)}
             </div>
 
+            {/* Scripted-mock extras: pressure tips, readiness checklist, interview-day mindset */}
+            {scripted?.tips && (
+              <div style={{ background: C.blueL, borderRadius: 11, padding: '11px 13px' }}>
+                <div style={{ fontSize: 10, fontWeight: 700, color: C.blue, textTransform: 'uppercase', letterSpacing: '.07em', marginBottom: 5 }}>🧊 Unter Druck antworten</div>
+                {scripted.tips.map((s, i) => <div key={i} style={{ fontSize: 11, color: C.textM, marginBottom: 3, lineHeight: 1.5 }}>• {s}</div>)}
+              </div>
+            )}
+            {scripted && (
+              <div style={{ background: C.greenL, borderRadius: 11, padding: '11px 13px' }}>
+                <div style={{ fontSize: 10, fontWeight: 700, color: C.green, textTransform: 'uppercase', letterSpacing: '.07em', marginBottom: 5 }}>✅ Readiness-Checkliste</div>
+                {READINESS.map((s, i) => <div key={i} style={{ fontSize: 11, color: C.textM, marginBottom: 3, lineHeight: 1.5 }}>☑ {s}</div>)}
+              </div>
+            )}
+            {scripted?.mindset && (
+              <div style={{ background: C.amberL, borderRadius: 11, padding: '11px 13px' }}>
+                <div style={{ fontSize: 10, fontWeight: 700, color: C.amber, textTransform: 'uppercase', letterSpacing: '.07em', marginBottom: 5 }}>🧘 Interview-Day Mindset</div>
+                {scripted.mindset.map((s, i) => <div key={i} style={{ fontSize: 11, color: C.textM, marginBottom: 3, lineHeight: 1.5 }}>• {s}</div>)}
+              </div>
+            )}
+
             <div style={{ display: 'flex', gap: 8 }}>
               <Btn label="← Auswahl" onClick={() => setPhase('select')} variant="outline" style={{ flex: 1 }} />
-              <Btn label="Nochmal 🔄" onClick={() => startInterview(type, qCount, activePool, typeLabel)} variant="primary" style={{ flex: 1 }} />
+              <Btn label="Nochmal 🔄" onClick={() => scripted ? startScripted(scripted.key) : startInterview(type, qCount, activePool, typeLabel)} variant="primary" style={{ flex: 1 }} />
             </div>
           </div>
         )}
@@ -664,6 +789,13 @@ function PrepClassCard({ c, open, onToggle, onPractice }) {
                   <div style={{ fontSize: 12, fontWeight: 700, color: C.navy }}>Q{i + 1}. <Say text={x.q}>{x.q}</Say></div>
                   <div style={{ fontSize: 10.5, color: C.textS, fontStyle: 'italic', marginBottom: 5 }}>{x.qEn}</div>
                   <div style={{ background: C.blueL, borderRadius: 8, padding: '9px 11px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                      <span style={{ fontSize: 9, fontWeight: 700, color: C.blue, letterSpacing: '.06em' }}>MUSTERANTWORT</span>
+                      <button onClick={e => { e.stopPropagation(); speakOnDemand(x.de) }}
+                        style={{ border: 'none', background: C.blue, color: '#fff', borderRadius: 6, padding: '3px 10px', fontSize: 10, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                        ▶ Hören
+                      </button>
+                    </div>
                     <Say text={x.de} style={{ fontSize: 11.5, fontWeight: 600, color: C.navy, lineHeight: 1.6 }}>{x.de}</Say>
                     <div style={{ fontSize: 10.5, color: C.textM, fontStyle: 'italic', marginTop: 5, lineHeight: 1.5 }}>{x.en}</div>
                   </div>
