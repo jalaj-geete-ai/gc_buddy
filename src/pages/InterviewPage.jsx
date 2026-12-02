@@ -272,6 +272,16 @@ export default function InterviewPage({ user, completedTopics, onAddScore }) {
   const [listenOnly, setListenOnly] = useState(false)// hide the question text, hear only
   const [showHint, setShowHint] = useState(false)    // reveal the Focus hint for the current question
   const recRef = useRef(null)
+  const silenceTimerRef = useRef(null)   // fires after a long pause with no speech
+  const finalRef = useRef('')             // transcript kept across pauses / auto-restarts
+  const finishingRef = useRef(false)      // guard so onend doesn't auto-restart once we stop
+
+  // Tidy up the recognizer and pending timer if the view unmounts mid-recording.
+  useEffect(() => () => {
+    finishingRef.current = true
+    if (silenceTimerRef.current) { clearTimeout(silenceTimerRef.current); silenceTimerRef.current = null }
+    try { recRef.current?.stop() } catch { /* noop */ }
+  }, [])
 
   useEffect(() => stopAll, [])
 
@@ -316,21 +326,76 @@ export default function InterviewPage({ user, completedTopics, onAddScore }) {
 
   function speakDE(text, rate = 1) { speakOnDemand(text, { rate }) }
 
+  // How long the candidate may pause mid-answer before recording auto-stops.
+  const PAUSE_MS = 8000
+
+  function clearSilenceTimer() {
+    if (silenceTimerRef.current) { clearTimeout(silenceTimerRef.current); silenceTimerRef.current = null }
+  }
+
+  // Stop listening and keep whatever was captured (submission stays manual).
+  function finishRec() {
+    if (finishingRef.current) return
+    finishingRef.current = true
+    clearSilenceTimer()
+    try { recRef.current?.stop() } catch { /* noop */ }
+    setRec(false)
+  }
+
   function startRec() {
     if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
       setTextMode(true); return
     }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition
-    const r = new SR(); r.lang = 'de-DE'; r.interimResults = true
-    r.onresult = e => setTranscript(Array.from(e.results).map(r => r[0].transcript).join(''))
-    r.onend = () => setRec(false)
-    r.onerror = () => { setRec(false); setTextMode(true) }
-    r.start(); recRef.current = r; setRec(true); setTranscript('')
+    const r = new SR()
+    r.lang = 'de-DE'
+    // Keep listening across pauses between sentences instead of ending at the
+    // first silence; accumulate the transcript so restarts never lose earlier text.
+    r.continuous = true
+    r.interimResults = true
+    finalRef.current = ''
+    finishingRef.current = false
+
+    const armSilence = () => {
+      clearSilenceTimer()
+      silenceTimerRef.current = setTimeout(finishRec, PAUSE_MS)
+    }
+
+    r.onresult = e => {
+      let interim = ''
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i]
+        if (res.isFinal) finalRef.current += res[0].transcript + ' '
+        else interim += res[0].transcript
+      }
+      setTranscript((finalRef.current + interim).trim())
+      armSilence()   // speech activity → reset the pause window
+    }
+    r.onerror = ev => {
+      const err = ev?.error
+      // A silence gap reports 'no-speech'/'aborted' — don't bail; let the pause
+      // timer or Stop decide. Only a real mic/permission failure ends things.
+      if (err === 'not-allowed' || err === 'service-not-allowed' || err === 'audio-capture') {
+        finishingRef.current = true
+        clearSilenceTimer()
+        setRec(false); setTextMode(true)
+      }
+    }
+    r.onend = () => {
+      // Chrome ends on its own after a short silence even with continuous=true.
+      // Restart so the candidate can keep talking, until the pause window elapses.
+      if (!finishingRef.current) { try { r.start() } catch { /* transient */ } }
+    }
+    try { r.start() } catch { /* noop */ }
+    recRef.current = r
+    setRec(true); setTranscript('')
+    armSilence()
   }
 
-  function stopRec() { recRef.current?.stop(); setRec(false) }
+  function stopRec() { finishRec() }
 
   function submitAns() {
+    finishRec()   // stop any live recognition so it doesn't bleed into the next question
     const ans = textMode ? (textAns || '(No answer)') : (transcript || '(No answer)')
     const cq = qs[cur] || {}
     const na = [...answers, { q: cq.q, a: ans, focus: cq.focus }]
@@ -553,7 +618,7 @@ export default function InterviewPage({ user, completedTopics, onAddScore }) {
               {rec && (
                 <div style={{ display: 'flex', gap: 5, alignItems: 'center', marginBottom: 6 }}>
                   <div style={{ width: 7, height: 7, borderRadius: '50%', background: C.red }} />
-                  <span style={{ fontSize: 11, color: C.red, fontWeight: 600 }}>Aufnahme läuft...</span>
+                  <span style={{ fontSize: 11, color: C.red, fontWeight: 600 }}>Aufnahme läuft… Pausen sind ok — tippen Sie auf ⏹ Stopp, wenn Sie fertig sind.</span>
                 </div>
               )}
               {transcript ? (
