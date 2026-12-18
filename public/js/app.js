@@ -8,6 +8,19 @@ const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const fmtDate = (d) => { const [, m, day] = d.split("-"); return `${day}/${m}`; };
 const weekday = (d) => WD[new Date(d + "T00:00:00").getDay()];
 
+// PostgREST caps a response at 1000 rows, so a batch with more attendance than that
+// comes back silently truncated. Page through with .range() and return every row.
+const PAGE = 1000;
+async function fetchAllRows(build) {
+  const out = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await build().range(from, from + PAGE - 1);
+    if (error) return { data: null, error };
+    out.push(...(data || []));
+    if (!data || data.length < PAGE) return { data: out, error: null };
+  }
+}
+
 let toastTimer;
 function toast(msg, isErr = false) {
   const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (isErr ? " err" : "");
@@ -153,8 +166,9 @@ async function loadGrid(batch) {
   G.roster = (enr || []).map(e => ({ roll: e.roll_number, name: e.approved_students?.name || "(no name)", start: e.start_date }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  const { data: att } = await sb.from("attendance_records")
-    .select("date, roll_number, status, topic, level, class_type").eq("batch_name", batch);
+  const { data: att } = await fetchAllRows(() => sb.from("attendance_records")
+    .select("date, roll_number, status, topic, level, class_type")
+    .eq("batch_name", batch).order("date").order("roll_number").order("class_type"));
   const dates = new Set();
   // combine Morning/Evening (and Day) per (student,date): present if present in EITHER session
   const acc = new Map();
@@ -393,8 +407,9 @@ async function loadReport(batch) {
   const fmtP = p => p == null ? "–" : p + "%";
 
   // level-wise averages: combine sessions per (student,date), tally present/total per level
-  const { data: raw } = await sb.from("attendance_records")
-    .select("date, roll_number, status, level").eq("batch_name", batch);
+  const { data: raw } = await fetchAllRows(() => sb.from("attendance_records")
+    .select("date, roll_number, status, level")
+    .eq("batch_name", batch).order("date").order("roll_number").order("class_type"));
   const perDate = new Map();
   (raw || []).forEach(r => {
     const k = r.roll_number + "|" + r.date;
