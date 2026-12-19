@@ -27,12 +27,26 @@ function toast(msg, isErr = false) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.className = "toast"), 2600);
 }
 
-// ---------- faculty session (no password; stored on device) ------------------
+// ---------- faculty session (stored on device; admin also needs a password) --
 let ME = null;
 try { ME = JSON.parse(localStorage.getItem("gc_faculty") || "null"); } catch { ME = null; }
 
+// The password is checked by a Postgres function (verify_admin_password), so the
+// password itself never ships in this bundle and the hash is unreadable via the
+// anon key. This gate keeps other faculty out of the admin view; it is not a
+// hard security boundary -- the page is static and anyone can edit localStorage.
+async function checkAdminPassword(pw) {
+  const { data, error } = await sb.rpc("verify_admin_password", { pw });
+  if (error) { toast(error.message, true); return false; }
+  return data === true;
+}
+
 async function boot() {
-  if (ME && ME.name) return showApp();
+  if (ME && ME.name) {
+    // an admin session is only valid if the password was actually entered
+    if (ME.is_admin && !ME.pw_ok) { localStorage.removeItem("gc_faculty"); ME = null; return showLogin(); }
+    return showApp();
+  }
   return showLogin();
 }
 
@@ -45,6 +59,10 @@ async function showLogin() {
     <h2>🇩🇪 GC Attendance</h2>
     <p>Select your name to start marking attendance.</p>
     <select id="loginSel"><option value="">Loading…</option></select>
+    <div id="loginPwWrap" hidden>
+      <input id="loginPw" type="password" placeholder="Admin password" autocomplete="current-password">
+      <div id="loginErr" class="login-err" hidden></div>
+    </div>
     <button class="btn" id="loginGo" disabled>Continue</button>
   </div></div>`;
   const { data, error } = await sb.from("faculty").select("id,name,is_admin").eq("is_active", true).order("name");
@@ -52,11 +70,34 @@ async function showLogin() {
   if (error || !data?.length) { sel.innerHTML = `<option value="">No faculty found</option>`; return; }
   sel.innerHTML = `<option value="">— choose your name —</option>` +
     data.map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join("");
-  sel.addEventListener("change", () => { $("#loginGo").disabled = !sel.value; });
-  $("#loginGo").addEventListener("click", () => {
-    const f = data.find(x => String(x.id) === sel.value);
+
+  const pwWrap = $("#loginPwWrap"), pwBox = $("#loginPw"), errBox = $("#loginErr"), go = $("#loginGo");
+  const picked = () => data.find(x => String(x.id) === sel.value);
+  const showErr = m => { errBox.textContent = m; errBox.hidden = !m; };
+
+  sel.addEventListener("change", () => {
+    const f = picked();
+    const needsPw = !!f?.is_admin;
+    pwWrap.hidden = !needsPw;
+    pwBox.value = ""; showErr("");
+    go.disabled = !sel.value;
+    if (needsPw) pwBox.focus();
+  });
+  pwBox.addEventListener("keydown", e => { if (e.key === "Enter") go.click(); });
+  pwBox.addEventListener("input", () => showErr(""));
+
+  go.addEventListener("click", async () => {
+    const f = picked();
     if (!f) return;
-    ME = { id: f.id, name: f.name, is_admin: !!f.is_admin };
+    let pwOk = false;
+    if (f.is_admin) {
+      if (!pwBox.value) { showErr("Enter the admin password."); pwBox.focus(); return; }
+      go.disabled = true; const label = go.textContent; go.textContent = "Checking…";
+      pwOk = await checkAdminPassword(pwBox.value);
+      go.textContent = label; go.disabled = false;
+      if (!pwOk) { showErr("Incorrect password."); pwBox.select(); return; }
+    }
+    ME = { id: f.id, name: f.name, is_admin: !!f.is_admin, pw_ok: pwOk };
     localStorage.setItem("gc_faculty", JSON.stringify(ME));
     showApp();
   });
@@ -68,7 +109,12 @@ async function showApp() {
   // refresh admin flag (handles sessions saved before is_admin existed) + validate faculty
   try {
     const { data } = await sb.from("faculty").select("name,is_admin,is_active").eq("id", ME.id).single();
-    if (data) { ME.is_admin = !!data.is_admin; ME.name = data.name; localStorage.setItem("gc_faculty", JSON.stringify(ME)); }
+    if (data) {
+      ME.is_admin = !!data.is_admin; ME.name = data.name;
+      // promoted to admin since this session was saved? the password is still required
+      if (ME.is_admin && !ME.pw_ok) { localStorage.removeItem("gc_faculty"); ME = null; return showLogin(); }
+      localStorage.setItem("gc_faculty", JSON.stringify(ME));
+    }
   } catch {}
   $("#whoName").textContent = ME.name;
   document.querySelectorAll("nav.tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === "mark"));
