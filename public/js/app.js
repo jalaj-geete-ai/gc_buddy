@@ -117,6 +117,7 @@ async function showApp() {
     }
   } catch {}
   $("#whoName").textContent = ME.name;
+  document.querySelectorAll("nav.tabs button[data-admin]").forEach(b => b.hidden = !ME.is_admin);
   document.querySelectorAll("nav.tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === "mark"));
   $("#tab-mark").hidden = false; $("#tab-report").hidden = true;
   renderMark();
@@ -128,7 +129,34 @@ $("#switchBtn").addEventListener("click", () => {
   showLogin();
 });
 
-const tabs = { mark: renderMark, report: renderReport };
+// ---------- confirm dialog --------------------------------------------------
+// Resolves true only if the user presses the confirm button.
+function confirmDialog({ title, body, confirmLabel = "Confirm", danger = false }) {
+  return new Promise(resolve => {
+    const back = $("#modalBack"), box = $("#modal");
+    box.innerHTML = `<h3>${esc(title)}</h3><div class="mbody">${body}</div>
+      <div class="mactions">
+        <button class="btn ghost" id="mCancel">Cancel</button>
+        <button class="btn ${danger ? "danger" : ""}" id="mOk">${esc(confirmLabel)}</button>
+      </div>`;
+    back.hidden = false;
+    const done = v => {
+      back.hidden = true; box.innerHTML = "";
+      document.removeEventListener("keydown", onKey);
+      back.removeEventListener("mousedown", onBack);
+      resolve(v);
+    };
+    const onKey = e => { if (e.key === "Escape") done(false); };
+    const onBack = e => { if (e.target === back) done(false); };
+    $("#mOk").addEventListener("click", () => done(true));
+    $("#mCancel").addEventListener("click", () => done(false));
+    document.addEventListener("keydown", onKey);
+    back.addEventListener("mousedown", onBack);
+    $("#mOk").focus();
+  });
+}
+
+const tabs = { mark: renderMark, report: renderReport, students: renderStudents, batches: renderBatches };
 document.querySelectorAll("nav.tabs button").forEach(btn => btn.addEventListener("click", () => {
   document.querySelectorAll("nav.tabs button").forEach(b => b.classList.remove("active"));
   btn.classList.add("active");
@@ -456,7 +484,7 @@ async function loadDashboard(batches) {
   if (!batches.length) { box.innerHTML = `<div class="spinner">No batches to summarise.</div>`; return; }
   const { data, error } = await fetchAllRows(() => sb.from("v_student_overview")
     .select("batch_name, roll_number, name, present, total, pct, absent_streak, last_class, last_present, is_current")
-    .in("batch_name", batches).order("batch_name").order("roll_number"));
+    .in("batch_name", batches).eq("is_active", true).order("batch_name").order("roll_number"));
   if (error) { box.innerHTML = `<div class="spinner">${esc(error.message)}</div>`; return; }
 
   // One row per student: a student who changed batch is judged on their current one.
@@ -526,7 +554,8 @@ async function loadReport(batch) {
   box.innerHTML = `<div class="spinner">Crunching…</div>`;
   // v_student_overview, not v_batch_attendance: the latter counts Morning and
   // Evening separately, so a student who reliably attends one session reads ~50%.
-  const { data, error } = await sb.from("v_student_overview").select("*").eq("batch_name", batch);
+  const { data, error } = await sb.from("v_student_overview").select("*")
+    .eq("batch_name", batch).eq("is_active", true);
   if (error) { box.innerHTML = `<div class="spinner">${esc(error.message)}</div>`; return; }
   if (!data.length) { box.innerHTML = `<div class="spinner">No students enrolled.</div>`; return; }
   // per-session (Morning/Evening) breakdown — present for dual-slot batches
@@ -586,6 +615,305 @@ async function loadReport(batch) {
     <table><thead><tr><th>#</th><th>Name</th><th>Roll no.</th><th>Present/Total</th><th>Attendance</th>${dual ? "<th>Morning %</th><th>Evening %</th>" : ""}</tr></thead>
     <tbody>${rows}</tbody></table>
     ${dual ? `<div class="hint">Morning % / Evening % are per-session; "Attendance" combines both sessions.</div>` : ""}`;
+}
+
+// ============================================================================
+// STUDENTS
+// ============================================================================
+const S = { rows: [], q: "" };
+
+const pctPill = p => p == null ? `<span class="pill muted">no classes</span>`
+  : p < 50 ? `<span class="pill no">${p}%</span>`
+  : p < 70 ? `<span class="pill warn">${p}%</span>`
+  : p <= 85 ? `<span class="pill info">${p}%</span>`
+  : `<span class="pill ok">${p}%</span>`;
+
+async function renderStudents() {
+  const root = $("#tab-students");
+  root.innerHTML = `<div class="card">
+      <div class="dhead"><h3>Students</h3>
+        <span class="muted">Attendance since each student joined their batch, highest first.</span></div>
+      <input id="sQ" class="search" type="search" placeholder="Search by name, roll number or mobile…" autocomplete="off">
+      <div id="sCount" class="muted" style="margin-top:8px"></div>
+    </div>
+    <div class="card" id="sBody"><div class="spinner">Loading students…</div></div>
+    <div id="sDetail"></div>`;
+
+  const batches = await myBatches();
+  if (!batches.length) { $("#sBody").innerHTML = `<div class="spinner">No batches assigned.</div>`; return; }
+  const { data, error } = await fetchAllRows(() => sb.from("v_student_overview")
+    .select("batch_name, roll_number, name, phone, present, total, pct, absent_streak, last_present, is_active")
+    .in("batch_name", batches).eq("is_active", true).order("roll_number"));
+  if (error) { $("#sBody").innerHTML = `<div class="spinner">${esc(error.message)}</div>`; return; }
+
+  // highest attendance first; students with no classes yet sink to the bottom
+  S.rows = (data || []).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || a.name.localeCompare(b.name));
+  const q = $("#sQ");
+  q.addEventListener("input", () => { S.q = q.value.trim().toLowerCase(); drawStudents(); });
+  drawStudents();
+}
+
+function drawStudents() {
+  const needle = S.q;
+  // digits-only needle also matches a phone typed with spaces or +91
+  const digits = needle.replace(/\D/g, "");
+  const list = !needle ? S.rows : S.rows.filter(r =>
+    (r.name || "").toLowerCase().includes(needle) ||
+    (r.roll_number || "").toLowerCase().includes(needle) ||
+    (digits.length >= 3 && (r.phone || "").replace(/\D/g, "").includes(digits)));
+
+  // a student enrolled in two batches has a row per batch, so count people too
+  const people = new Set(list.map(r => r.roll_number)).size;
+  $("#sCount").textContent = needle
+    ? `${list.length} row${list.length === 1 ? "" : "s"} for ${people} student${people === 1 ? "" : "s"} matching “${S.q}”`
+    : `${people} students · ${S.rows.length} batch enrolments across ${new Set(S.rows.map(r => r.batch_name)).size} batches`;
+
+  $("#sBody").innerHTML = !list.length
+    ? `<div class="spinner">No student matches that search.</div>`
+    : `<table><thead><tr><th>#</th><th>Name</th><th>Roll no.</th><th>Mobile</th><th>Batch</th>
+         <th>Present/Total</th><th>Attendance</th><th>Absent streak</th></tr></thead><tbody>
+       ${list.map((r, i) => `<tr class="clickable" data-roll="${esc(r.roll_number)}">
+         <td>${i + 1}</td><td>${esc(r.name)}</td><td class="muted">${esc(r.roll_number)}</td>
+         <td class="muted">${r.phone ? esc(r.phone) : "–"}</td><td class="muted">${esc(r.batch_name)}</td>
+         <td>${r.present}/${r.total}</td><td>${pctPill(r.pct)}</td>
+         <td>${r.absent_streak >= 2 ? `<span class="streakdot s${Math.min(r.absent_streak, 4)}"></span>${r.absent_streak}` : (r.absent_streak || "–")}</td>
+       </tr>`).join("")}</tbody></table>`;
+
+  $("#sBody").querySelectorAll("tr.clickable").forEach(tr =>
+    tr.addEventListener("click", () => showStudent(tr.dataset.roll)));
+}
+
+async function showStudent(roll) {
+  const box = $("#sDetail");
+  box.innerHTML = `<div class="card"><div class="spinner">Loading student…</div></div>`;
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  // every enrolment, including ones the student was removed from
+  const { data: enr } = await sb.from("v_student_overview").select("*")
+    .eq("roll_number", roll).order("start_date", { ascending: true });
+  if (!enr?.length) { box.innerHTML = `<div class="card"><div class="spinner">Not found.</div></div>`; return; }
+  const s = enr[0];
+  const { data: recent } = await fetchAllRows(() => sb.from("attendance_records")
+    .select("batch_name, date, status, class_type, topic, level")
+    .eq("roll_number", roll).order("date", { ascending: false }).order("class_type"));
+
+  // combine sessions per day: present in either counts Present
+  const byDay = new Map();
+  (recent || []).forEach(r => {
+    const k = r.batch_name + "|" + r.date;
+    const cur = byDay.get(k) || { ...r, present: false };
+    if (r.status === "Present") cur.present = true;
+    byDay.set(k, cur);
+  });
+  const days = [...byDay.values()].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30);
+  const live = enr.filter(e => e.is_active), past = enr.filter(e => !e.is_active);
+
+  const enrTable = list => `<table><thead><tr><th>Batch</th><th>Joined</th><th>Present/Total</th>
+      <th>Attendance</th><th>Absent streak</th><th>Last present</th></tr></thead><tbody>
+    ${list.map(e => `<tr><td>${esc(e.batch_name)}</td>
+      <td class="muted">${e.start_date ? fmtDate(e.start_date) : "–"}</td>
+      <td>${e.present}/${e.total}</td><td>${pctPill(e.pct)}</td>
+      <td>${e.absent_streak || "–"}</td>
+      <td class="muted">${e.last_present ? fmtDate(e.last_present) : "never"}</td></tr>`).join("")}
+    </tbody></table>`;
+
+  box.innerHTML = `<div class="card">
+    <div class="dhead"><h3>${esc(s.name)}</h3>
+      <span class="muted">${esc(s.roll_number)}${s.phone ? " · " + esc(s.phone) : ""}</span>
+      <button class="btn ghost small" id="sClose" style="margin-left:auto">Close</button></div>
+    <div class="dsection">Current batches</div>
+    ${live.length ? enrTable(live) : `<div class="muted">Not in any batch right now.</div>`}
+    ${past.length ? `<div class="dsection">Past batches <span class="muted">— removed, attendance kept</span></div>${enrTable(past)}` : ""}
+    <div class="dsection">Last ${days.length} classes</div>
+    <table><thead><tr><th>Date</th><th>Batch</th><th>Level</th><th>Topic</th><th>Status</th></tr></thead><tbody>
+      ${days.map(d => `<tr><td>${fmtDate(d.date)} <span class="muted">${weekday(d.date)}</span></td>
+        <td class="muted">${esc(d.batch_name)}</td><td class="muted">${esc(d.level || "–")}</td>
+        <td class="muted">${esc(d.topic || "–")}</td>
+        <td>${d.present ? `<span class="pill ok">Present</span>` : `<span class="pill no">Absent</span>`}</td></tr>`).join("")}
+    </tbody></table></div>`;
+  $("#sClose").addEventListener("click", () => { box.innerHTML = ""; });
+}
+
+// ============================================================================
+// BATCHES (admin only)
+// ============================================================================
+const MONTHS = ["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
+
+async function renderBatches() {
+  const root = $("#tab-batches");
+  if (!ME.is_admin) { root.innerHTML = `<div class="card spinner">Admins only.</div>`; return; }
+  const now = new Date();
+  root.innerHTML = `
+    <div class="card">
+      <div class="dhead"><h3>Create a batch</h3>
+        <span class="muted">Named &lt;LEVEL&gt;_&lt;MON&gt;_&lt;NN&gt; — the code stays fixed even as the level progresses.</span></div>
+      <div class="row">
+        <div class="field"><label>Level</label><select id="nbLevel">${LEVELS.map(l => `<option${l === "A1" ? " selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="field"><label>Month</label><select id="nbMonth">${MONTHS.map((m, i) => `<option value="${i + 1}"${i === now.getMonth() ? " selected" : ""}>${m}</option>`).join("")}</select></div>
+        <div class="field"><label>Year</label><input id="nbYear" type="number" value="${now.getFullYear()}" style="width:90px"></div>
+        <div class="field"><label>Number</label><input id="nbSeq" type="number" value="1" min="1" max="99" style="width:80px"></div>
+        <div class="field"><label>Batch name</label><input id="nbName" type="text" style="width:160px"></div>
+        <div class="field"><label>Faculty</label><select id="nbFac"></select></div>
+        <div class="field"><label>Sessions</label><select id="nbSlot">
+          <option value="Single">One class a day</option><option value="Dual">Morning + Evening</option></select></div>
+        <div class="field"><label>&nbsp;</label><button class="btn" id="nbGo">Create batch</button></div>
+      </div>
+      <div id="nbMsg" class="hint"></div>
+    </div>
+
+    <div class="card">
+      <div class="dhead"><h3>Batch roster</h3>
+        <span class="muted">Add or remove students. Removing keeps every attendance record.</span></div>
+      <div class="row">
+        <div class="field"><label>Batch</label><select id="mbBatch"></select></div>
+      </div>
+      <div id="mbBody"><div class="spinner">Pick a batch…</div></div>
+    </div>`;
+
+  const { data: fac } = await sb.from("faculty").select("id,name").eq("is_active", true).order("name");
+  $("#nbFac").innerHTML = `<option value="">— none —</option>` +
+    (fac || []).map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join("");
+
+  const suggest = () => {
+    const m = MONTHS[Number($("#nbMonth").value) - 1];
+    const n = String($("#nbSeq").value || 1).padStart(2, "0");
+    $("#nbName").value = `${$("#nbLevel").value}_${m}_${n}`;
+  };
+  ["nbLevel", "nbMonth", "nbSeq"].forEach(id => $("#" + id).addEventListener("change", suggest));
+  $("#nbSeq").addEventListener("input", suggest);
+  suggest();
+  $("#nbGo").addEventListener("click", createBatch);
+
+  const sel = $("#mbBatch");
+  const fill = async () => {
+    const batches = await myBatches();
+    sel.innerHTML = batches.map(b => `<option>${esc(b)}</option>`).join("") || `<option value="">—</option>`;
+    if (batches.length) loadRoster(sel.value);
+    else $("#mbBody").innerHTML = `<div class="spinner">No batches yet.</div>`;
+  };
+  sel.addEventListener("change", () => loadRoster(sel.value));
+  fill();
+}
+
+async function createBatch() {
+  const msg = $("#nbMsg");
+  const name = $("#nbName").value.trim().toUpperCase();
+  const level = $("#nbLevel").value, year = Number($("#nbYear").value);
+  const month = Number($("#nbMonth").value), seq = Number($("#nbSeq").value);
+  if (!/^[A-Z0-9]+_[A-Z]{3}_\d{2}$/.test(name)) {
+    msg.innerHTML = `<span class="err">Name must look like A1_OCT_02.</span>`; return;
+  }
+  if (!year || year < 2020 || year > 2100) { msg.innerHTML = `<span class="err">Check the year.</span>`; return; }
+  const { data: dupe } = await sb.from("batches").select("batch_name").eq("batch_name", name).maybeSingle();
+  if (dupe) { msg.innerHTML = `<span class="err">${esc(name)} already exists.</span>`; return; }
+
+  $("#nbGo").disabled = true;
+  const { error } = await sb.from("batches").insert({
+    batch_name: name, level, start_year: year, start_month: month, seq,
+    is_dual_slot: $("#nbSlot").value === "Dual",
+  });
+  $("#nbGo").disabled = false;
+  if (error) { msg.innerHTML = `<span class="err">${esc(error.message)}</span>`; return; }
+
+  const facId = $("#nbFac").value;
+  if (facId) await sb.from("faculty_batches").insert({ faculty_id: Number(facId), batch_name: name });
+  msg.innerHTML = `<span class="ok-txt">Created ${esc(name)}. Add students to it below.</span>`;
+  toast(`Batch ${name} created.`);
+  const sel = $("#mbBatch");
+  const batches = await myBatches();
+  sel.innerHTML = batches.map(b => `<option>${esc(b)}</option>`).join("");
+  sel.value = name; loadRoster(name);
+}
+
+async function loadRoster(batch) {
+  const box = $("#mbBody");
+  if (!batch) { box.innerHTML = `<div class="spinner">Pick a batch…</div>`; return; }
+  box.innerHTML = `<div class="spinner">Loading roster…</div>`;
+  const { data, error } = await sb.from("v_student_overview").select("*").eq("batch_name", batch);
+  if (error) { box.innerHTML = `<div class="spinner">${esc(error.message)}</div>`; return; }
+  const live = (data || []).filter(r => r.is_active).sort((a, b) => a.name.localeCompare(b.name));
+  const past = (data || []).filter(r => !r.is_active).sort((a, b) => a.name.localeCompare(b.name));
+
+  box.innerHTML = `
+    <div class="row addrow">
+      <div class="field grow"><label>Add a student</label>
+        <input id="mbSearch" class="search" type="search" placeholder="Search name or roll number…" autocomplete="off"></div>
+      <div class="field"><label>Joining from</label><input id="mbStart" type="date" value="${today()}"></div>
+    </div>
+    <div id="mbResults"></div>
+    <div class="dsection">In this batch <span class="muted">— ${live.length}</span></div>
+    ${live.length ? `<table><thead><tr><th>Name</th><th>Roll no.</th><th>Joined</th>
+        <th>Present/Total</th><th>Attendance</th><th></th></tr></thead><tbody>
+      ${live.map(r => `<tr><td>${esc(r.name)}</td><td class="muted">${esc(r.roll_number)}</td>
+        <td class="muted">${r.start_date ? fmtDate(r.start_date) : "–"}</td>
+        <td>${r.present}/${r.total}</td><td>${pctPill(r.pct)}</td>
+        <td><button class="btn ghost small danger-txt" data-rm="${esc(r.roll_number)}" data-nm="${esc(r.name)}">Remove</button></td>
+      </tr>`).join("")}</tbody></table>`
+      : `<div class="muted">No students in this batch yet.</div>`}
+    ${past.length ? `<div class="dsection">Removed <span class="muted">— attendance kept</span></div>
+      <table><thead><tr><th>Name</th><th>Roll no.</th><th>Present/Total</th><th>Attendance</th><th></th></tr></thead><tbody>
+      ${past.map(r => `<tr class="dim"><td>${esc(r.name)}</td><td class="muted">${esc(r.roll_number)}</td>
+        <td>${r.present}/${r.total}</td><td>${pctPill(r.pct)}</td>
+        <td><button class="btn ghost small" data-re="${esc(r.roll_number)}">Put back</button></td></tr>`).join("")}
+      </tbody></table>` : ""}`;
+
+  box.querySelectorAll("[data-rm]").forEach(b =>
+    b.addEventListener("click", () => removeStudent(batch, b.dataset.rm, b.dataset.nm)));
+  box.querySelectorAll("[data-re]").forEach(b =>
+    b.addEventListener("click", () => addStudent(batch, b.dataset.re)));
+
+  const search = $("#mbSearch");
+  const inBatch = new Set((data || []).filter(r => r.is_active).map(r => r.roll_number));
+  let timer;
+  search.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const q = search.value.trim();
+      if (q.length < 2) { $("#mbResults").innerHTML = ""; return; }
+      const { data: hits } = await sb.from("approved_students").select("roll_number,name,phone")
+        .or(`name.ilike.%${q}%,roll_number.ilike.%${q}%`).limit(12);
+      const free = (hits || []).filter(h => !inBatch.has(h.roll_number));
+      $("#mbResults").innerHTML = !free.length
+        ? `<div class="muted hint">No matching student outside this batch.</div>`
+        : `<div class="hits">${free.map(h => `<button class="hit" data-add="${esc(h.roll_number)}">
+            <b>${esc(h.name)}</b> <span class="muted">${esc(h.roll_number)}${h.phone ? " · " + esc(h.phone) : ""}</span>
+            <span class="plus">+ Add</span></button>`).join("")}</div>`;
+      $("#mbResults").querySelectorAll("[data-add]").forEach(b =>
+        b.addEventListener("click", () => addStudent(batch, b.dataset.add)));
+    }, 250);
+  });
+}
+
+async function addStudent(batch, roll) {
+  // Putting a removed student back must keep their original joining date --
+  // overwriting it with today's would silently change what they are measured against.
+  const { data: existing } = await sb.from("batch_enrollments")
+    .select("id, start_date").eq("batch_name", batch).eq("roll_number", roll).maybeSingle();
+  const error = existing
+    ? (await sb.from("batch_enrollments").update({ is_active: true }).eq("id", existing.id)).error
+    : (await sb.from("batch_enrollments").insert({
+        batch_name: batch, roll_number: roll, slot: "Single",
+        start_date: $("#mbStart")?.value || today(), is_active: true })).error;
+  if (error) { toast(error.message, true); return; }
+  toast(existing ? `${roll} put back into ${batch}, joining date kept.` : `${roll} added to ${batch}.`);
+  $("#mbSearch").value = ""; $("#mbResults").innerHTML = "";
+  loadRoster(batch);
+}
+
+async function removeStudent(batch, roll, name) {
+  const ok = await confirmDialog({
+    title: "Remove student from batch?",
+    danger: true,
+    confirmLabel: "Remove from batch",
+    body: `<p>Remove <b>${esc(name)}</b> <span class="muted">(${esc(roll)})</span> from <b>${esc(batch)}</b>?</p>
+      <p class="muted">Their attendance in this batch is kept and still shows on their student record —
+      they simply stop appearing on this batch's roster, so you can move them to another batch.</p>`,
+  });
+  if (!ok) return;
+  const { error } = await sb.from("batch_enrollments").update({ is_active: false })
+    .eq("batch_name", batch).eq("roll_number", roll);
+  if (error) { toast(error.message, true); return; }
+  toast(`${name} removed from ${batch}. Attendance kept.`);
+  loadRoster(batch);
 }
 
 boot();

@@ -128,6 +128,41 @@ td.cell.changed { box-shadow: inset 0 0 0 2px var(--brand); }
 .dstat.z-inactive { border-left-color: #6b2020;   } .dstat.z-inactive .dnum { color: #6b2020; }
 table.drill { margin-top: 14px; }
 table.drill th { position: sticky; top: 0; background: #f7f8fa; }
+
+/* ---------- students + batch admin ---------- */
+.search { width: 100%; padding: 10px 12px; font-size: 15px; border: 1px solid var(--line);
+  border-radius: 8px; background: #fff; }
+.search:focus { outline: none; border-color: var(--brand); }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover > td { background: #f7f9ff; }
+tr.dim > td { opacity: .6; }
+.pill.info { background: #e8edfd; color: var(--brand-dark); }
+.streakdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+.streakdot.s2 { background: #e6a70e; } .streakdot.s3 { background: #e8730a; }
+.streakdot.s4 { background: var(--no); }
+.btn.ghost { background: #fff; color: var(--ink); border: 1px solid var(--line); }
+.btn.ghost:hover { border-color: var(--brand); color: var(--brand); }
+.btn.small { padding: 5px 10px; font-size: 12px; }
+.btn.danger, .btn.danger:hover { background: var(--no); border-color: var(--no); color: #fff; }
+.btn.ghost.danger-txt:hover { border-color: var(--no); color: var(--no); }
+.field.grow { flex: 1; min-width: 220px; }
+.row.addrow { align-items: flex-end; margin-bottom: 10px; }
+.hits { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; }
+.hit { display: flex; align-items: center; gap: 8px; text-align: left; font: inherit; color: inherit;
+  background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; cursor: pointer; }
+.hit:hover { border-color: var(--brand); background: #f7f9ff; }
+.hit .plus { margin-left: auto; color: var(--brand); font-weight: 600; font-size: 12px; }
+.err { color: var(--no); } .ok-txt { color: var(--ok); }
+
+/* ---------- confirm dialog ---------- */
+.modal-back { position: fixed; inset: 0; background: rgba(16,24,40,.45); z-index: 50;
+  display: flex; align-items: center; justify-content: center; padding: 20px; }
+.modal { background: #fff; border-radius: 12px; padding: 22px 24px; max-width: 460px; width: 100%;
+  box-shadow: 0 12px 40px rgba(16,24,40,.25); }
+.modal h3 { margin: 0 0 10px; font-size: 17px; }
+.modal .mbody p { margin: 0 0 10px; }
+.modal .mactions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.modal .mactions .btn { width: auto; padding: 9px 16px; }
 .who .name { font-weight: 700; color: var(--ink); }
 .who a { color: var(--brand); cursor: pointer; margin-left: 8px; font-size: 12px; text-decoration: none; }
 .colbtns { display:flex; gap:3px; justify-content:center; margin-top:3px; }
