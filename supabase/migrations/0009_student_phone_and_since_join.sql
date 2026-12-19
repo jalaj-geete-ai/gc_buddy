@@ -1,11 +1,13 @@
 -- Two changes behind the Students tab and batch administration.
 --
 -- 1. approved_students.phone, so a student can be looked up by mobile number.
---    Nothing in the database mapped a roll number to a phone: the exam-response
---    tables hold a mobile but no roll, approved_students held a roll but no
---    mobile. Matching the two by name covered only 93 of 366 students and was
---    ambiguous for 11 more, so this column starts empty and is filled in by the
---    admin rather than guessed.
+--    Nothing in THIS project mapped a roll number to a phone. The source is the
+--    admissions table in the separate GC-videofunnel project, which backs the
+--    admissions dashboard and holds candidate_phone beside roll_number; joining
+--    on roll number (not name) matched 363 of 366 enrolled students exactly.
+--    Numbers are stored as entered -- a few carry a 91 prefix or spaces -- and
+--    the Students tab strips non-digits before matching, so searching the plain
+--    ten digits finds them either way.
 --
 -- 2. v_student_overview now measures attendance against every class the batch
 --    held SINCE the student joined, rather than only the classes they have a
