@@ -2,6 +2,9 @@ import { sb } from "./supabaseClient.js";
 
 // ---------- helpers ----------------------------------------------------------
 const $ = (s, el = document) => el.querySelector(s);
+// approved_students.name can be null, and null.localeCompare() throws -- which
+// blanked a whole roster the moment one such student was added to a batch.
+const byName = (a, b) => String(a?.name ?? "").localeCompare(String(b?.name ?? ""));
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const today = () => new Date().toISOString().slice(0, 10);
 const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -243,7 +246,7 @@ async function loadGrid(batch) {
     .eq("batch_name", batch).eq("is_active", true);
   if (error) { $("#gGrid").innerHTML = `<div class="card spinner">${esc(error.message)}</div>`; return; }
   G.roster = (enr || []).map(e => ({ roll: e.roll_number, name: e.approved_students?.name || "(no name)", start: e.start_date }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort(byName);
 
   const { data: att } = await fetchAllRows(() => sb.from("attendance_records")
     .select("date, roll_number, status, topic, level, class_type")
@@ -545,7 +548,7 @@ async function loadDashboard(batches) {
     $("#drill").innerHTML = `<table class="drill"><thead><tr>
         <th>#</th><th>Name</th><th>Roll no.</th><th>Batch</th><th>Present/Total</th>
         <th>Attendance</th><th>Absent streak</th><th>Last present</th></tr></thead><tbody>
-      ${list.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.name)}</td>
+      ${list.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.name) || "(no name)"}</td>
         <td class="muted">${esc(r.roll_number)}</td><td class="muted">${esc(r.batch_name)}</td>
         <td>${r.present}/${r.total}</td><td>${r.pct == null ? "–" : r.pct + "%"}</td>
         <td>${r.absent_streak || "–"}</td>
@@ -609,7 +612,7 @@ async function loadReport(batch) {
       : p < 75 ? `<span class="pill no">${p}%</span>` : p < 85 ? `<span class="pill warn">${p}%</span>` : `<span class="pill ok">${p}%</span>`;
     const sm = slotMap[r.roll_number] || {};
     const slotCols = dual ? `<td class="muted">${fmtP(sm.Morning)}</td><td class="muted">${fmtP(sm.Evening)}</td>` : "";
-    return `<tr><td>${i + 1}</td><td>${esc(r.name)}</td><td class="muted">${esc(r.roll_number)}</td>
+    return `<tr><td>${i + 1}</td><td>${esc(r.name) || "(no name)"}</td><td class="muted">${esc(r.roll_number)}</td>
       <td>${r.present}/${r.total}</td><td>${pill}${(p != null && p < 75) ? " ⚠️" : ""}</td>${slotCols}</tr>`;
   }).join("");
   box.innerHTML = `<div class="row" style="margin-bottom:14px">
@@ -652,7 +655,7 @@ async function renderStudents() {
   if (error) { $("#sBody").innerHTML = `<div class="spinner">${esc(error.message)}</div>`; return; }
 
   // highest attendance first; students with no classes yet sink to the bottom
-  S.rows = (data || []).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || a.name.localeCompare(b.name));
+  S.rows = (data || []).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || byName(a, b));
   const q = $("#sQ");
   q.addEventListener("input", () => { S.q = q.value.trim().toLowerCase(); drawStudents(); });
   drawStudents();
@@ -660,12 +663,14 @@ async function renderStudents() {
 
 function drawStudents() {
   const needle = S.q;
-  // digits-only needle also matches a phone typed with spaces or +91
-  const digits = needle.replace(/\D/g, "");
+  // A number-only search is treated as a phone, ignoring spaces and a +91.
+  // It must carry no letters: "GCT1606" would otherwise match any phone
+  // containing 1606, burying the student actually being looked for.
+  const digits = /[a-z]/.test(needle) ? "" : needle.replace(/\D/g, "");
   const list = !needle ? S.rows : S.rows.filter(r =>
     (r.name || "").toLowerCase().includes(needle) ||
     (r.roll_number || "").toLowerCase().includes(needle) ||
-    (digits.length >= 3 && (r.phone || "").replace(/\D/g, "").includes(digits)));
+    (digits.length >= 4 && (r.phone || "").replace(/\D/g, "").includes(digits)));
 
   // a student enrolled in two batches has a row per batch, so count people too
   const people = new Set(list.map(r => r.roll_number)).size;
@@ -678,7 +683,7 @@ function drawStudents() {
     : `<table><thead><tr><th>#</th><th>Name</th><th>Roll no.</th><th>Mobile</th><th>Batch</th>
          <th>Present/Total</th><th>Attendance</th><th>Absent streak</th></tr></thead><tbody>
        ${list.map((r, i) => `<tr class="clickable" data-roll="${esc(r.roll_number)}">
-         <td>${i + 1}</td><td>${esc(r.name)}</td><td class="muted">${esc(r.roll_number)}</td>
+         <td>${i + 1}</td><td>${esc(r.name) || "(no name)"}</td><td class="muted">${esc(r.roll_number)}</td>
          <td class="muted">${r.phone ? esc(r.phone) : "–"}</td><td class="muted">${esc(r.batch_name)}</td>
          <td>${r.present}/${r.total}</td><td>${pctPill(r.pct)}</td>
          <td>${r.absent_streak >= 2 ? `<span class="streakdot s${Math.min(r.absent_streak, 4)}"></span>${r.absent_streak}` : (r.absent_streak || "–")}</td>
@@ -722,7 +727,7 @@ async function showStudent(roll) {
     </tbody></table>`;
 
   box.innerHTML = `<div class="card">
-    <div class="dhead"><h3>${esc(s.name)}</h3>
+    <div class="dhead"><h3>${esc(s.name) || "(no name)"}</h3>
       <span class="muted">${esc(s.roll_number)}${s.phone ? " · " + esc(s.phone) : ""}</span>
       <button class="btn ghost small" id="sClose" style="margin-left:auto">Close</button></div>
     <div class="dsection">Current batches</div>
@@ -835,8 +840,8 @@ async function loadRoster(batch) {
   box.innerHTML = `<div class="spinner">Loading roster…</div>`;
   const { data, error } = await sb.from("v_student_overview").select("*").eq("batch_name", batch);
   if (error) { box.innerHTML = `<div class="spinner">${esc(error.message)}</div>`; return; }
-  const live = (data || []).filter(r => r.is_active).sort((a, b) => a.name.localeCompare(b.name));
-  const past = (data || []).filter(r => !r.is_active).sort((a, b) => a.name.localeCompare(b.name));
+  const live = (data || []).filter(r => r.is_active).sort(byName);
+  const past = (data || []).filter(r => !r.is_active).sort(byName);
 
   box.innerHTML = `
     <div class="row addrow">
@@ -848,15 +853,15 @@ async function loadRoster(batch) {
     <div class="dsection">In this batch <span class="muted">— ${live.length}</span></div>
     ${live.length ? `<table><thead><tr><th>Name</th><th>Roll no.</th><th>Joined</th>
         <th>Present/Total</th><th>Attendance</th><th></th></tr></thead><tbody>
-      ${live.map(r => `<tr><td>${esc(r.name)}</td><td class="muted">${esc(r.roll_number)}</td>
+      ${live.map(r => `<tr><td>${esc(r.name) || "(no name)"}</td><td class="muted">${esc(r.roll_number)}</td>
         <td class="muted">${r.start_date ? fmtDate(r.start_date) : "–"}</td>
         <td>${r.present}/${r.total}</td><td>${pctPill(r.pct)}</td>
-        <td><button class="btn ghost small danger-txt" data-rm="${esc(r.roll_number)}" data-nm="${esc(r.name)}">Remove</button></td>
+        <td><button class="btn ghost small danger-txt" data-rm="${esc(r.roll_number)}" data-nm="${esc(r.name) || "(no name)"}">Remove</button></td>
       </tr>`).join("")}</tbody></table>`
       : `<div class="muted">No students in this batch yet.</div>`}
     ${past.length ? `<div class="dsection">Removed <span class="muted">— attendance kept</span></div>
       <table><thead><tr><th>Name</th><th>Roll no.</th><th>Present/Total</th><th>Attendance</th><th></th></tr></thead><tbody>
-      ${past.map(r => `<tr class="dim"><td>${esc(r.name)}</td><td class="muted">${esc(r.roll_number)}</td>
+      ${past.map(r => `<tr class="dim"><td>${esc(r.name) || "(no name)"}</td><td class="muted">${esc(r.roll_number)}</td>
         <td>${r.present}/${r.total}</td><td>${pctPill(r.pct)}</td>
         <td><button class="btn ghost small" data-re="${esc(r.roll_number)}">Put back</button></td></tr>`).join("")}
       </tbody></table>` : ""}`;
