@@ -211,7 +211,7 @@ async function renderMark() {
       <span><span class="sw" style="background:var(--no)"></span>Absent</span>
       <span><span class="sw" style="background:#e3e6ea"></span>Not marked (blank)</span>
       <span><span class="sw" style="background:repeating-linear-gradient(45deg,#e9ebee,#e9ebee 3px,#f6f7f8 3px,#f6f7f8 6px)"></span>Not yet in batch</span>
-      <span>Click a cell to cycle <b>P → A → blank</b>. Column buttons: ✓ all present · ✗ all absent · – clear. Attending morning <i>or</i> evening counts as present.</span>
+      <span>Click a cell to cycle <b>P → A → blank</b>. Column buttons: ✓ all present · ✗ all absent · – clear. Attending morning <i>or</i> evening counts present. % counts every class since the student joined, so a blank counts against them.</span>
     </div>
     <div class="legend">
       <span>Name highlight = absent in a row:</span>
@@ -288,12 +288,17 @@ function absentStreak(roll, start) {
 }
 function streakCls(n) { return n >= 4 ? " streak4" : n === 3 ? " streak3" : n === 2 ? " streak2" : ""; }
 
+// Measured against every class the batch has held since the student joined, so
+// this agrees with the Summary tab. A class left unmarked counts against them
+// rather than vanishing from the denominator -- otherwise the same student read
+// 74% here and 46% there. Morning and Evening were already merged into one
+// class-day when the marks were loaded, so attending either counts present.
 function studentPct(roll, start) {
   let p = 0, t = 0;
   for (const d of G.dates) {
-    if (start && d < start) continue;
-    const s = G.marks.get(key(roll, d));
-    if (s === "Present") { p++; t++; } else if (s === "Absent") t++;
+    if (start && d < start) continue;     // not yet in the batch: not their class
+    if (G.marks.get(key(roll, d)) === "Present") p++;
+    t++;
   }
   return t ? Math.round(100 * p / t) : null;
 }
