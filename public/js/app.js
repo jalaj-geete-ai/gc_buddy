@@ -418,25 +418,115 @@ function exportCsv() {
 // ============================================================================
 // SUMMARY
 // ============================================================================
+// Attendance bands. Edges: 85 counts as Average, 70 as Average, 50 as Poor.
+const BANDS = [
+  { key: "good", label: "Good", sub: "above 85%",  cls: "b-good", test: p => p > 85 },
+  { key: "avg",  label: "Average", sub: "70–85%",  cls: "b-avg",  test: p => p >= 70 && p <= 85 },
+  { key: "poor", label: "Poor", sub: "50–70%",     cls: "b-poor", test: p => p >= 50 && p < 70 },
+  { key: "danger", label: "Danger zone", sub: "below 50%", cls: "b-danger", test: p => p < 50 },
+];
+// Trailing-absence zones — same thresholds as the grid's name highlight.
+const ZONES = [
+  { key: "yellow", label: "Yellow", sub: "2 in a row",  cls: "z-yellow", test: s => s === 2 },
+  { key: "orange", label: "Orange", sub: "3 in a row",  cls: "z-orange", test: s => s === 3 },
+  { key: "red",    label: "Red",    sub: "4+ in a row", cls: "z-red",    test: s => s >= 4 },
+];
+const INACTIVE_AFTER = 10;  // absent in more than this many consecutive classes
+
 async function renderReport() {
   const root = $("#tab-report");
-  root.innerHTML = `<div class="card"><div class="row">
+  root.innerHTML = `<div class="card" id="dashCard"><div class="spinner">Loading dashboard…</div></div>
+    <div class="card"><div class="row">
       <div class="field"><label>Batch</label><select id="rBatch"></select></div>
     </div></div><div class="card" id="rBody"><div class="spinner">Pick a batch…</div></div>`;
   const sel = $("#rBatch");
   const fill = async () => {
     const batches = await myBatches();
     sel.innerHTML = batches.map(b => `<option>${esc(b)}</option>`).join("") || `<option>—</option>`;
+    loadDashboard(batches);
     if (batches.length) loadReport(sel.value);
   };
   sel.addEventListener("change", () => loadReport(sel.value));
   fill();
 }
 
+// ---------- cross-batch dashboard -------------------------------------------
+async function loadDashboard(batches) {
+  const box = $("#dashCard");
+  if (!batches.length) { box.innerHTML = `<div class="spinner">No batches to summarise.</div>`; return; }
+  const { data, error } = await fetchAllRows(() => sb.from("v_student_overview")
+    .select("batch_name, roll_number, name, present, total, pct, absent_streak, last_class, last_present, is_current")
+    .in("batch_name", batches).order("batch_name").order("roll_number"));
+  if (error) { box.innerHTML = `<div class="spinner">${esc(error.message)}</div>`; return; }
+
+  // One row per student: a student who changed batch is judged on their current one.
+  const rows = (data || []).filter(r => r.is_current);
+  const withData = rows.filter(r => r.total > 0);
+  const pooledP = withData.reduce((s, r) => s + r.present, 0);
+  const pooledT = withData.reduce((s, r) => s + r.total, 0);
+  const overall = pooledT ? Math.round(100 * pooledP / pooledT) : null;
+
+  const bandOf = p => BANDS.find(b => b.test(Number(p)));
+  const bandRows = {}; BANDS.forEach(b => bandRows[b.key] = []);
+  withData.forEach(r => { const b = bandOf(r.pct); if (b) bandRows[b.key].push(r); });
+  const zoneRows = {}; ZONES.forEach(z => zoneRows[z.key] = []);
+  rows.forEach(r => { const z = ZONES.find(z => z.test(r.absent_streak)); if (z) zoneRows[z.key].push(r); });
+  const inactive = rows.filter(r => r.absent_streak > INACTIVE_AFTER);
+  const noClasses = rows.length - withData.length;
+
+  const card = (cls, label, sub, n, key) =>
+    `<button class="dstat ${cls}" data-drill="${key}" ${n ? "" : "disabled"}>
+       <div class="dnum">${n}</div><div class="dlabel">${label}</div><div class="dsub">${sub}</div>
+     </button>`;
+
+  box.innerHTML = `
+    <div class="dhead">
+      <h3>Dashboard</h3>
+      <span class="muted">${batches.length} batch${batches.length === 1 ? "" : "es"} · ${rows.length} students${noClasses ? ` · ${noClasses} with no classes yet` : ""}</span>
+    </div>
+    <div class="row" style="margin-bottom:16px">
+      <div class="stat"><div class="muted">Overall attendance</div><div class="big">${overall == null ? "–" : overall + "%"}</div>
+        <div class="dsub">${pooledP.toLocaleString()} of ${pooledT.toLocaleString()} marks, all batches</div></div>
+      <div class="stat"><div class="muted">Students tracked</div><div class="big">${withData.length}</div>
+        <div class="dsub">with at least one class</div></div>
+    </div>
+    <div class="dsection">Attendance bands</div>
+    <div class="dgrid">${BANDS.map(b => card(b.cls, b.label, b.sub, bandRows[b.key].length, "band:" + b.key)).join("")}</div>
+    <div class="dsection">Consecutive-absence zones <span class="muted">— counted back from each student's most recent class</span></div>
+    <div class="dgrid">
+      ${ZONES.map(z => card(z.cls, z.label, z.sub, zoneRows[z.key].length, "zone:" + z.key)).join("")}
+      ${card("z-inactive", "Inactive", `absent ${INACTIVE_AFTER}+ in a row`, inactive.length, "inactive")}
+    </div>
+    <div class="muted dnote">Inactive students are also counted in Red. Click any tile for the names.</div>
+    <div id="drill"></div>`;
+
+  const pools = { inactive, ...Object.fromEntries(BANDS.map(b => ["band:" + b.key, bandRows[b.key]])),
+                  ...Object.fromEntries(ZONES.map(z => ["zone:" + z.key, zoneRows[z.key]])) };
+  let open = null;
+  box.querySelectorAll("button.dstat").forEach(btn => btn.addEventListener("click", () => {
+    const k = btn.dataset.drill;
+    box.querySelectorAll("button.dstat").forEach(b => b.classList.remove("sel"));
+    if (open === k) { open = null; $("#drill").innerHTML = ""; return; }
+    open = k; btn.classList.add("sel");
+    const list = [...pools[k]].sort((a, b) => (a.pct ?? 999) - (b.pct ?? 999) || b.absent_streak - a.absent_streak);
+    $("#drill").innerHTML = `<table class="drill"><thead><tr>
+        <th>#</th><th>Name</th><th>Roll no.</th><th>Batch</th><th>Present/Total</th>
+        <th>Attendance</th><th>Absent streak</th><th>Last present</th></tr></thead><tbody>
+      ${list.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.name)}</td>
+        <td class="muted">${esc(r.roll_number)}</td><td class="muted">${esc(r.batch_name)}</td>
+        <td>${r.present}/${r.total}</td><td>${r.pct == null ? "–" : r.pct + "%"}</td>
+        <td>${r.absent_streak || "–"}</td>
+        <td class="muted">${r.last_present ? fmtDate(r.last_present) : "never"}</td></tr>`).join("")}
+      </tbody></table>`;
+  }));
+}
+
 async function loadReport(batch) {
   const box = $("#rBody");
   box.innerHTML = `<div class="spinner">Crunching…</div>`;
-  const { data, error } = await sb.from("v_batch_attendance").select("*").eq("batch_name", batch);
+  // v_student_overview, not v_batch_attendance: the latter counts Morning and
+  // Evening separately, so a student who reliably attends one session reads ~50%.
+  const { data, error } = await sb.from("v_student_overview").select("*").eq("batch_name", batch);
   if (error) { box.innerHTML = `<div class="spinner">${esc(error.message)}</div>`; return; }
   if (!data.length) { box.innerHTML = `<div class="spinner">No students enrolled.</div>`; return; }
   // per-session (Morning/Evening) breakdown — present for dual-slot batches
