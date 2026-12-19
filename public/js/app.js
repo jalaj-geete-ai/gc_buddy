@@ -31,20 +31,24 @@ function toast(msg, isErr = false) {
 let ME = null;
 try { ME = JSON.parse(localStorage.getItem("gc_faculty") || "null"); } catch { ME = null; }
 
-// The password is checked by a Postgres function (verify_admin_password), so the
-// password itself never ships in this bundle and the hash is unreadable via the
-// anon key. This gate keeps other faculty out of the admin view; it is not a
-// hard security boundary -- the page is static and anyone can edit localStorage.
+// The password is checked by a Postgres function, so it never ships in this
+// bundle and the hash is unreadable via the anon key.
+//
+// admin_login returns a session token (12 hours) rather than just true/false.
+// Which tabs are shown is still only a client-side convenience -- anyone can
+// edit localStorage -- but the finance data is NOT: student_finance denies the
+// anon key outright, and admin_finance() refuses to return a row without a
+// valid token. So forging `is_admin` reveals tabs, never fees or arrears.
 async function checkAdminPassword(pw) {
-  const { data, error } = await sb.rpc("verify_admin_password", { pw });
-  if (error) { toast(error.message, true); return false; }
-  return data === true;
+  const { data, error } = await sb.rpc("admin_login", { pw });
+  if (error) { toast(error.message, true); return null; }
+  return data || null;   // uuid token, or null when the password is wrong
 }
 
 async function boot() {
   if (ME && ME.name) {
     // an admin session is only valid if the password was actually entered
-    if (ME.is_admin && !ME.pw_ok) { localStorage.removeItem("gc_faculty"); ME = null; return showLogin(); }
+    if (ME.is_admin && !ME.token) { localStorage.removeItem("gc_faculty"); ME = null; return showLogin(); }
     return showApp();
   }
   return showLogin();
@@ -89,15 +93,15 @@ async function showLogin() {
   go.addEventListener("click", async () => {
     const f = picked();
     if (!f) return;
-    let pwOk = false;
+    let token = null;
     if (f.is_admin) {
       if (!pwBox.value) { showErr("Enter the admin password."); pwBox.focus(); return; }
       go.disabled = true; const label = go.textContent; go.textContent = "Checking…";
-      pwOk = await checkAdminPassword(pwBox.value);
+      token = await checkAdminPassword(pwBox.value);
       go.textContent = label; go.disabled = false;
-      if (!pwOk) { showErr("Incorrect password."); pwBox.select(); return; }
+      if (!token) { showErr("Incorrect password."); pwBox.select(); return; }
     }
-    ME = { id: f.id, name: f.name, is_admin: !!f.is_admin, pw_ok: pwOk };
+    ME = { id: f.id, name: f.name, is_admin: !!f.is_admin, token };
     localStorage.setItem("gc_faculty", JSON.stringify(ME));
     showApp();
   });
@@ -112,7 +116,7 @@ async function showApp() {
     if (data) {
       ME.is_admin = !!data.is_admin; ME.name = data.name;
       // promoted to admin since this session was saved? the password is still required
-      if (ME.is_admin && !ME.pw_ok) { localStorage.removeItem("gc_faculty"); ME = null; return showLogin(); }
+      if (ME.is_admin && !ME.token) { localStorage.removeItem("gc_faculty"); ME = null; return showLogin(); }
       localStorage.setItem("gc_faculty", JSON.stringify(ME));
     }
   } catch {}
@@ -526,7 +530,9 @@ async function loadDashboard(batches) {
       ${card("z-inactive", "Inactive", `absent ${INACTIVE_AFTER}+ in a row`, inactive.length, "inactive")}
     </div>
     <div class="muted dnote">Inactive students are also counted in Red. Click any tile for the names.</div>
-    <div id="drill"></div>`;
+    <div id="drill"></div>
+    <div id="money"></div>`;
+  if (ME.is_admin && ME.token) loadMoney();
 
   const pools = { inactive, ...Object.fromEntries(BANDS.map(b => ["band:" + b.key, bandRows[b.key]])),
                   ...Object.fromEntries(ZONES.map(z => ["zone:" + z.key, zoneRows[z.key]])) };
@@ -546,6 +552,77 @@ async function loadDashboard(batches) {
         <td>${r.absent_streak || "–"}</td>
         <td class="muted">${r.last_present ? fmtDate(r.last_present) : "never"}</td></tr>`).join("")}
       </tbody></table>`;
+  }));
+}
+
+// ---------- money at risk (admin only) --------------------------------------
+// Indian digit grouping: 12446953 -> 1,24,46,953
+const inr = n => n == null ? "–" : "₹" + Math.round(n).toString()
+  .replace(/(\d)(?=(\d\d)+\d$)/g, "$1,");
+const lakh = n => n == null ? "–" : n >= 1e7 ? "₹" + (n / 1e7).toFixed(2) + " Cr"
+  : n >= 1e5 ? "₹" + (n / 1e5).toFixed(1) + " L" : inr(n);
+
+async function loadMoney() {
+  const box = $("#money");
+  box.innerHTML = `<div class="dsection">Money at risk</div><div class="spinner">Loading…</div>`;
+  const { data, error } = await sb.rpc("admin_finance", { tok: ME.token });
+  if (error) {
+    // an expired token is the common case -- say so rather than showing nothing
+    box.innerHTML = `<div class="dsection">Money at risk</div>
+      <div class="muted dnote">Finance data needs a fresh admin sign-in (${esc(error.message)}).</div>`;
+    return;
+  }
+  const rows = (data || []).filter(r => r.total > 0);
+  const owed = r => (r.program_fee || 0) - (r.collected_amount || 0);
+  const sum = (list, f) => list.reduce((a, r) => a + (f(r) || 0), 0);
+  const asOf = rows.find(r => r.arrears_as_of)?.arrears_as_of;
+
+  const COHORTS = [
+    { key: "all",      label: "All students",   sub: "everyone tracked",       cls: "b-avg",    test: () => true },
+    { key: "danger",   label: "Danger zone",    sub: "below 50% attendance",   cls: "b-danger", test: r => r.pct < 50 },
+    { key: "inactive", label: "Inactive",       sub: `absent ${INACTIVE_AFTER}+ in a row`, cls: "z-inactive", test: r => r.absent_streak > INACTIVE_AFTER },
+    { key: "never",    label: "Never attended", sub: "not one class present",  cls: "z-red",    test: r => r.pct === 0 },
+  ];
+  const pools = Object.fromEntries(COHORTS.map(c => [c.key, rows.filter(c.test)]));
+
+  box.innerHTML = `<div class="dsection">Money at risk
+      <span class="muted">— fee still uncollected, by how much the student is attending</span></div>
+    <div class="dgrid">
+      ${COHORTS.map(c => {
+        const p = pools[c.key];
+        return `<button class="dstat ${c.cls}" data-money="${c.key}">
+          <div class="dnum">${lakh(sum(p, owed))}</div>
+          <div class="dlabel">${c.label}</div>
+          <div class="dsub">${p.length} students · ${c.sub}</div></button>`;
+      }).join("")}
+    </div>
+    <div class="muted dnote">Uncollected = agreed fee minus what has been collected, so it includes
+      instalments not yet due. ${asOf ? `Arrears (money actually overdue) come from an EMI export dated
+      ${fmtDate(asOf)} covering ${rows.filter(r => r.arrears_as_of).length} of ${rows.length} students —
+      treat those figures as that date, not today.` : ""}</div>
+    <div id="moneyDrill"></div>`;
+
+  let open = null;
+  box.querySelectorAll("button.dstat").forEach(btn => btn.addEventListener("click", () => {
+    const k = btn.dataset.money;
+    box.querySelectorAll("button.dstat").forEach(b => b.classList.remove("sel"));
+    if (open === k) { open = null; $("#moneyDrill").innerHTML = ""; return; }
+    open = k; btn.classList.add("sel");
+    const list = [...pools[k]].sort((a, b) => owed(b) - owed(a));
+    $("#moneyDrill").innerHTML = `<table class="drill"><thead><tr>
+        <th>#</th><th>Name</th><th>Roll no.</th><th>Batch</th><th>Attendance</th>
+        <th>Fee</th><th>Collected</th><th>Uncollected</th><th>Overdue${asOf ? " *" : ""}</th></tr></thead><tbody>
+      ${list.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.name)}</td>
+        <td class="muted">${esc(r.roll_number)}</td><td class="muted">${esc(r.batch_name)}</td>
+        <td>${r.pct == null ? "–" : r.pct + "%"}</td>
+        <td class="muted">${inr(r.program_fee)}</td><td class="muted">${inr(r.collected_amount)}</td>
+        <td><b>${inr(owed(r))}</b></td>
+        <td>${r.full_payment ? `<span class="pill ok">paid in full</span>`
+             : r.arrears_amount == null ? `<span class="muted">not known</span>`
+             : r.arrears_amount > 0 ? `<span class="pill no">${inr(r.arrears_amount)}</span>`
+             : `<span class="pill ok">up to date</span>`}</td></tr>`).join("")}
+      </tbody></table>
+      ${asOf ? `<div class="muted dnote">* as of ${fmtDate(asOf)}</div>` : ""}`;
   }));
 }
 
