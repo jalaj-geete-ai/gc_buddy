@@ -1,6 +1,7 @@
 import { C, CURRICULUM } from '../lib/constants'
 import { PBar, Btn } from '../components/UI'
 import PerformancePage from './PerformancePage'
+import ReminderBell from '../components/ReminderBell'
 
 function StreakCard({ streak, lastActive }) {
   // Compute hours since last activity
@@ -161,6 +162,9 @@ export default function Home({ user, progress, completedTopics, exerciseScores, 
         <PBar pct={lvPct} color={C.blueM} h={5} style={{marginBottom:10,background:'rgba(255,255,255,.15)'}}/>
         <Btn label="🇩🇪 Ask GC Buddy" onClick={()=>onNav('gcbuddy')} variant="accent" size="sm"/>
       </div>
+
+      {/* Daily reminder opt-in (Web Push) */}
+      <ReminderBell />
 
       {/* Stats */}
       <div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:8,marginBottom:13}}>
