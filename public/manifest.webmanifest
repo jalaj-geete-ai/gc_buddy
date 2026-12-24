@@ -1,0 +1,19 @@
+{
+  "name": "GC Buddy — German for Nurses",
+  "short_name": "GC Buddy",
+  "description": "Learn German for a nursing career in Germany — lessons, interview prep, listening and speaking practice.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0a2463",
+  "theme_color": "#0a2463",
+  "categories": ["education"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
