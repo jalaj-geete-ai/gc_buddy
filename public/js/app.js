@@ -782,6 +782,18 @@ async function renderBatches() {
         <div class="field"><label>Batch</label><select id="mbBatch"></select></div>
       </div>
       <div id="mbBody"><div class="spinner">Pick a batch…</div></div>
+    </div>
+
+    <div class="card">
+      <div class="dhead"><h3>Unassigned students</h3>
+        <span class="muted">In no batch right now — they appear on no roster and in no average until assigned.</span></div>
+      <div class="row addrow">
+        <div class="field grow"><label>Search</label>
+          <input id="uaQ" class="search" type="search" placeholder="Search name, roll number or mobile…" autocomplete="off"></div>
+        <div class="field"><label>Assign to</label><select id="uaBatch"></select></div>
+        <div class="field"><label>Joining from</label><input id="uaStart" type="date" value="${today()}"></div>
+      </div>
+      <div id="uaBody"><div class="spinner">Loading…</div></div>
     </div>`;
 
   const { data: fac } = await sb.from("faculty").select("id,name").eq("is_active", true).order("name");
@@ -801,12 +813,77 @@ async function renderBatches() {
   const sel = $("#mbBatch");
   const fill = async () => {
     const batches = await myBatches();
-    sel.innerHTML = batches.map(b => `<option>${esc(b)}</option>`).join("") || `<option value="">—</option>`;
+    const opts = batches.map(b => `<option>${esc(b)}</option>`).join("");
+    sel.innerHTML = opts || `<option value="">—</option>`;
+    $("#uaBatch").innerHTML = opts || `<option value="">—</option>`;
     if (batches.length) loadRoster(sel.value);
     else $("#mbBody").innerHTML = `<div class="spinner">No batches yet.</div>`;
   };
   sel.addEventListener("change", () => loadRoster(sel.value));
+  $("#uaQ").addEventListener("input", () => { UA.q = $("#uaQ").value.trim().toLowerCase(); drawUnassigned(); });
   fill();
+  loadUnassigned();
+}
+
+// ---------- unassigned students (admin only) --------------------------------
+// Fed by v_unassigned_students: anyone with no active enrolment. Removing a
+// student from their only batch drops them in here rather than out of sight.
+const UA = { rows: [], q: "", demo: 0 };
+
+async function loadUnassigned() {
+  const box = $("#uaBody");
+  const { data, error } = await fetchAllRows(() => sb.from("v_unassigned_students")
+    .select("roll_number, name, phone, is_demo, last_batch, was_enrolled, present, marks"));
+  if (error) { box.innerHTML = `<div class="spinner">${esc(error.message)}</div>`; return; }
+  const all = data || [];
+  UA.demo = all.filter(r => r.is_demo).length;          // seed accounts, not people
+  UA.rows = all.filter(r => !r.is_demo).sort(byName);
+  drawUnassigned();
+}
+
+function drawUnassigned() {
+  const box = $("#uaBody");
+  const needle = UA.q;
+  const digits = /[a-z]/.test(needle) ? "" : needle.replace(/\D/g, "");
+  const list = !needle ? UA.rows : UA.rows.filter(r =>
+    (r.name || "").toLowerCase().includes(needle) ||
+    (r.roll_number || "").toLowerCase().includes(needle) ||
+    (digits.length >= 4 && (r.phone || "").replace(/\D/g, "").includes(digits)));
+
+  if (!UA.rows.length) {
+    box.innerHTML = `<div class="muted">Every student is in a batch.${UA.demo ? ` <span class="hint">${UA.demo} demo accounts not counted.</span>` : ""}</div>`;
+    return;
+  }
+  box.innerHTML = `
+    <div class="dsection">${needle ? `${list.length} of ${UA.rows.length}` : `${UA.rows.length}`} unassigned
+      <span class="muted">${UA.demo ? `— ${UA.demo} demo accounts hidden` : ""}</span></div>
+    ${!list.length ? `<div class="muted">No unassigned student matches “${esc(UA.q)}”.</div>` : `
+    <table><thead><tr><th>Name</th><th>Roll no.</th><th>Mobile</th><th>Status</th><th>Attendance</th><th></th></tr></thead><tbody>
+      ${list.map(r => `<tr>
+        <td>${esc(r.name) || "(no name)"}</td>
+        <td class="muted">${esc(r.roll_number)}</td>
+        <td class="muted">${r.phone ? esc(r.phone) : "–"}</td>
+        <td>${r.was_enrolled
+              ? `<span class="pill warn">removed from ${esc(r.last_batch)}</span>`
+              : `<span class="pill muted">never placed</span>`}</td>
+        <td>${r.marks ? `${r.present}/${r.marks}` : `<span class="muted">no classes</span>`}</td>
+        <td><button class="btn ghost small" data-as="${esc(r.roll_number)}"
+             data-nm="${esc(r.name) || "(no name)"}">Assign</button></td>
+      </tr>`).join("")}
+    </tbody></table>`}`;
+
+  box.querySelectorAll("[data-as]").forEach(b =>
+    b.addEventListener("click", () => assignStudent(b.dataset.as, b.dataset.nm)));
+}
+
+async function assignStudent(roll, name) {
+  const batch = $("#uaBatch")?.value;
+  if (!batch) { toast("Create a batch first.", true); return; }
+  const { error } = await enrol(batch, roll, $("#uaStart")?.value || today());
+  if (error) { toast(error.message, true); return; }
+  toast(`${name} assigned to ${batch}.`);
+  loadUnassigned();
+  if ($("#mbBatch")?.value === batch) loadRoster(batch);
 }
 
 async function createBatch() {
@@ -833,10 +910,14 @@ async function createBatch() {
   if (facId) await sb.from("faculty_batches").insert({ faculty_id: Number(facId), batch_name: name });
   msg.innerHTML = `<span class="ok-txt">Created ${esc(name)}. Add students to it below.</span>`;
   toast(`Batch ${name} created.`);
-  const sel = $("#mbBatch");
+  // Refresh BOTH batch pickers -- a new batch is usually created precisely in
+  // order to put unassigned students into it, so it has to show up there too.
   const batches = await myBatches();
-  sel.innerHTML = batches.map(b => `<option>${esc(b)}</option>`).join("");
-  sel.value = name; loadRoster(name);
+  const opts = batches.map(b => `<option>${esc(b)}</option>`).join("");
+  const sel = $("#mbBatch"), ua = $("#uaBatch");
+  sel.innerHTML = opts; sel.value = name;
+  if (ua) { ua.innerHTML = opts; ua.value = name; }
+  loadRoster(name);
 }
 
 async function loadRoster(batch) {
@@ -898,37 +979,58 @@ async function loadRoster(batch) {
   });
 }
 
-async function addStudent(batch, roll) {
-  // Putting a removed student back must keep their original joining date --
-  // overwriting it with today's would silently change what they are measured against.
+// Puts a student into a batch. Returning someone to a batch they were in before
+// keeps their original joining date -- overwriting it with today's would
+// silently change the number of classes they are measured against.
+async function enrol(batch, roll, startDate) {
   const { data: existing } = await sb.from("batch_enrollments")
     .select("id, start_date").eq("batch_name", batch).eq("roll_number", roll).maybeSingle();
   const error = existing
     ? (await sb.from("batch_enrollments").update({ is_active: true }).eq("id", existing.id)).error
     : (await sb.from("batch_enrollments").insert({
         batch_name: batch, roll_number: roll, slot: "Single",
-        start_date: $("#mbStart")?.value || today(), is_active: true })).error;
+        start_date: startDate || today(), is_active: true })).error;
+  return { error, rejoined: !!existing };
+}
+
+async function addStudent(batch, roll) {
+  const { error, rejoined } = await enrol(batch, roll, $("#mbStart")?.value || today());
   if (error) { toast(error.message, true); return; }
-  toast(existing ? `${roll} put back into ${batch}, joining date kept.` : `${roll} added to ${batch}.`);
+  toast(rejoined ? `${roll} put back into ${batch}, joining date kept.` : `${roll} added to ${batch}.`);
   $("#mbSearch").value = ""; $("#mbResults").innerHTML = "";
   loadRoster(batch);
+  loadUnassigned();
 }
 
 async function removeStudent(batch, roll, name) {
+  // Whether this is a move or an outright removal depends on something the
+  // admin cannot see from the roster: whether any OTHER batch still has them.
+  // Say which it is before they confirm, rather than after.
+  const { data: others } = await sb.from("batch_enrollments")
+    .select("batch_name").eq("roll_number", roll).eq("is_active", true).neq("batch_name", batch);
+  const left = (others || []).map(o => o.batch_name);
+
   const ok = await confirmDialog({
     title: "Remove student from batch?",
     danger: true,
     confirmLabel: "Remove from batch",
     body: `<p>Remove <b>${esc(name)}</b> <span class="muted">(${esc(roll)})</span> from <b>${esc(batch)}</b>?</p>
-      <p class="muted">Their attendance in this batch is kept and still shows on their student record —
-      they simply stop appearing on this batch's roster, so you can move them to another batch.</p>`,
+      ${left.length
+        ? `<p class="muted">They stay in ${left.map(b => `<b>${esc(b)}</b>`).join(", ")}.</p>`
+        : `<p class="muted">This is their only batch, so they will be left in
+             <b>no batch at all</b> and will drop off every roster and average.
+             You will find them under <b>Unassigned students</b> below, ready to put in another batch.</p>`}
+      <p class="muted">Their attendance is kept either way, and still shows on their student record.</p>`,
   });
   if (!ok) return;
   const { error } = await sb.from("batch_enrollments").update({ is_active: false })
     .eq("batch_name", batch).eq("roll_number", roll);
   if (error) { toast(error.message, true); return; }
-  toast(`${name} removed from ${batch}. Attendance kept.`);
+  toast(left.length
+    ? `${name} removed from ${batch}. Still in ${left.join(", ")}.`
+    : `${name} removed from ${batch} — now unassigned. Attendance kept.`);
   loadRoster(batch);
+  loadUnassigned();
 }
 
 boot();
