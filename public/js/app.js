@@ -776,12 +776,44 @@ async function renderBatches() {
     </div>
 
     <div class="card">
-      <div class="dhead"><h3>Batch roster</h3>
-        <span class="muted">Add or remove students. Removing keeps every attendance record.</span></div>
-      <div class="row">
+      <div class="dhead"><h3>Faculty accounts</h3>
+        <span class="muted">Faculty sign in by picking their name — no password. Only an admin account needs one.</span></div>
+      <div class="row addrow">
+        <div class="field grow"><label>Full name</label>
+          <input id="nfName" type="text" placeholder="e.g. Umang" autocomplete="off"></div>
+        <div class="field grow"><label>Email</label>
+          <input id="nfEmail" type="email" placeholder="name@testbook.com" autocomplete="off"></div>
+        <div class="field"><label>Batches they mark</label>
+          <select id="nfBatches" multiple size="4" style="min-width:180px"></select></div>
+        <div class="field"><label>&nbsp;</label>
+          <label class="chk"><input id="nfAdmin" type="checkbox"> Admin</label></div>
+        <div class="field"><label>&nbsp;</label><button class="btn" id="nfGo">Add faculty</button></div>
+      </div>
+      <div id="nfAdminWarn" class="hint" hidden>
+        An admin sees every batch and signs in with the <b>shared admin password</b> — give this only to someone who should have it.
+      </div>
+      <div id="nfMsg" class="hint"></div>
+      <div id="nfBody"><div class="spinner">Loading…</div></div>
+    </div>
+
+    <div class="card">
+      <div class="dhead"><h3>Add students to a batch</h3>
+        <span class="muted">Tick as many as you like, then add them all in one go.</span></div>
+      <div class="row addrow">
         <div class="field"><label>Batch</label><select id="mbBatch"></select></div>
+        <div class="field"><label>Joining from</label><input id="mbStart" type="date" value="${today()}"></div>
       </div>
       <div id="mbBody"><div class="spinner">Pick a batch…</div></div>
+    </div>
+
+    <div class="card">
+      <div class="dhead"><h3>Remove a student from a batch</h3>
+        <span class="muted">Search any student — no need to know their batch. Removing leaves them unassigned, attendance kept.</span></div>
+      <div class="row addrow">
+        <div class="field grow"><label>Search</label>
+          <input id="rmQ" class="search" type="search" placeholder="Search name or roll number…" autocomplete="off"></div>
+      </div>
+      <div id="rmBody"><div class="muted hint">Type at least 2 characters of a name or roll number.</div></div>
     </div>
 
     <div class="card">
@@ -810,19 +842,134 @@ async function renderBatches() {
   suggest();
   $("#nbGo").addEventListener("click", createBatch);
 
+  $("#nfAdmin").addEventListener("change", e => { $("#nfAdminWarn").hidden = !e.target.checked; });
+  $("#nfGo").addEventListener("click", createFaculty);
+
   const sel = $("#mbBatch");
   const fill = async () => {
     const batches = await myBatches();
     const opts = batches.map(b => `<option>${esc(b)}</option>`).join("");
     sel.innerHTML = opts || `<option value="">—</option>`;
     $("#uaBatch").innerHTML = opts || `<option value="">—</option>`;
+    $("#nfBatches").innerHTML = opts;
     if (batches.length) loadRoster(sel.value);
     else $("#mbBody").innerHTML = `<div class="spinner">No batches yet.</div>`;
   };
   sel.addEventListener("change", () => loadRoster(sel.value));
   $("#uaQ").addEventListener("input", () => { UA.q = $("#uaQ").value.trim().toLowerCase(); drawUnassigned(); });
+
+  let rmTimer;
+  $("#rmQ").addEventListener("input", () => {
+    clearTimeout(rmTimer);
+    RM.q = $("#rmQ").value.trim();
+    rmTimer = setTimeout(searchToRemove, 250);
+  });
+
   fill();
+  loadFaculty();
   loadUnassigned();
+}
+
+// ---------- faculty accounts (admin only) -----------------------------------
+// Faculty sign in by picking their name off the login dropdown, so an account is
+// just a row in `faculty` plus the batches they may mark. Email is the unique
+// key, which is why a clash is reported against the email and not the name.
+async function loadFaculty() {
+  const box = $("#nfBody");
+  const { data, error } = await sb.from("faculty")
+    .select("id,name,email,is_admin,is_active,faculty_batches(batch_name)").order("name");
+  if (error) { box.innerHTML = `<div class="spinner">${esc(error.message)}</div>`; return; }
+  const rows = data || [];
+  box.innerHTML = `
+    <div class="dsection">Accounts <span class="muted">— ${rows.filter(f => f.is_active).length} active</span></div>
+    <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Batches they mark</th></tr></thead><tbody>
+      ${rows.map(f => `<tr${f.is_active ? "" : ` class="dim"`}>
+        <td>${esc(f.name) || "(no name)"}</td>
+        <td class="muted">${esc(f.email)}</td>
+        <td>${f.is_admin ? `<span class="pill warn">admin</span>` : `<span class="pill muted">faculty</span>`}</td>
+        <td class="muted">${(f.faculty_batches || []).map(b => esc(b.batch_name)).join(", ")
+            || (f.is_admin ? "every batch" : "— none yet")}</td>
+      </tr>`).join("")}
+    </tbody></table>`;
+}
+
+async function createFaculty() {
+  const msg = $("#nfMsg");
+  const name = $("#nfName").value.trim();
+  const email = $("#nfEmail").value.trim().toLowerCase();
+  const isAdmin = $("#nfAdmin").checked;
+  const picked = [...$("#nfBatches").selectedOptions].map(o => o.value);
+  if (name.length < 2) { msg.innerHTML = `<span class="err">Enter the faculty member's name.</span>`; return; }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    msg.innerHTML = `<span class="err">Enter a valid email — it is the account's unique key.</span>`; return;
+  }
+
+  $("#nfGo").disabled = true;
+  const { data: made, error } = await sb.from("faculty")
+    .insert({ name, email, is_admin: isAdmin, is_active: true }).select("id").single();
+  $("#nfGo").disabled = false;
+  if (error) {
+    msg.innerHTML = `<span class="err">${/duplicate|unique/i.test(error.message)
+      ? `An account with ${esc(email)} already exists.` : esc(error.message)}</span>`;
+    return;
+  }
+  if (picked.length) {
+    const { error: be } = await sb.from("faculty_batches")
+      .insert(picked.map(b => ({ faculty_id: made.id, batch_name: b })));
+    // The account itself is already created, so say what did and did not stick
+    // rather than leaving the admin thinking the whole thing failed.
+    if (be) toast(`${name} was added, but the batches did not save: ${be.message}`, true);
+  }
+  msg.innerHTML = `<span class="ok-txt">${esc(name)} can now sign in by picking their name.${
+    picked.length ? ` Assigned ${picked.length} batch${picked.length > 1 ? "es" : ""}.` : ""}</span>`;
+  toast(`Faculty ${name} added.`);
+  $("#nfName").value = ""; $("#nfEmail").value = "";
+  $("#nfAdmin").checked = false; $("#nfAdminWarn").hidden = true;
+  [...$("#nfBatches").options].forEach(o => o.selected = false);
+  loadFaculty();
+  // the Create-a-batch picker should offer the new person straight away
+  const { data: fac } = await sb.from("faculty").select("id,name").eq("is_active", true).order("name");
+  $("#nbFac").innerHTML = `<option value="">— none —</option>` +
+    (fac || []).map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join("");
+}
+
+// ---------- remove a student from a batch (no batch filter) -----------------
+// Searching across every batch at once means the admin does not have to know
+// which batch somebody is in before taking them out of it -- and a student who
+// sits in two batches shows up once per batch, so the right one can be picked.
+const RM = { q: "" };
+
+async function searchToRemove() {
+  const box = $("#rmBody"), q = RM.q;
+  if (q.length < 2) {
+    box.innerHTML = `<div class="muted hint">Type at least 2 characters of a name or roll number.</div>`; return;
+  }
+  box.innerHTML = `<div class="spinner">Searching…</div>`;
+  const { data, error } = await sb.from("v_student_overview").select("*")
+    .or(`name.ilike.%${q}%,roll_number.ilike.%${q}%`).eq("is_active", true);
+  if (error) { box.innerHTML = `<div class="spinner">${esc(error.message)}</div>`; return; }
+  const rows = (data || []).sort((a, b) =>
+    byName(a, b) || String(a.batch_name).localeCompare(String(b.batch_name)));
+  if (!rows.length) {
+    box.innerHTML = `<div class="muted">Nobody in a batch matches “${esc(q)}”.
+      <span class="hint">A student who is already unassigned will not show here — look in the list below.</span></div>`;
+    return;
+  }
+  box.innerHTML = `
+    <table><thead><tr><th>Name</th><th>Roll no.</th><th>Current batch</th><th>Joined</th>
+      <th>Present/Total</th><th>Attendance</th><th></th></tr></thead><tbody>
+      ${rows.map(r => `<tr>
+        <td>${esc(r.name) || "(no name)"}</td>
+        <td class="muted">${esc(r.roll_number)}</td>
+        <td><span class="pill info">${esc(r.batch_name)}</span></td>
+        <td class="muted">${r.start_date ? fmtDate(r.start_date) : "–"}</td>
+        <td>${r.present}/${r.total}</td><td>${pctPill(r.pct)}</td>
+        <td><button class="btn ghost small danger-txt" data-rmb="${esc(r.batch_name)}"
+             data-rmr="${esc(r.roll_number)}" data-rmn="${esc(r.name) || "(no name)"}">Remove</button></td>
+      </tr>`).join("")}
+    </tbody></table>`;
+  box.querySelectorAll("[data-rmr]").forEach(b =>
+    b.addEventListener("click", () => removeStudent(b.dataset.rmb, b.dataset.rmr, b.dataset.rmn)));
 }
 
 // ---------- unassigned students (admin only) --------------------------------
@@ -914,15 +1061,22 @@ async function createBatch() {
   // order to put unassigned students into it, so it has to show up there too.
   const batches = await myBatches();
   const opts = batches.map(b => `<option>${esc(b)}</option>`).join("");
-  const sel = $("#mbBatch"), ua = $("#uaBatch");
+  const sel = $("#mbBatch"), ua = $("#uaBatch"), nf = $("#nfBatches");
   sel.innerHTML = opts; sel.value = name;
   if (ua) { ua.innerHTML = opts; ua.value = name; }
+  if (nf) nf.innerHTML = opts;
   loadRoster(name);
 }
+
+// Students ticked for adding, kept in a Map so the admin can search, tick a few,
+// search again, tick a few more and add the lot in one go. Switching batch drops
+// the selection -- it was made with a particular batch in mind.
+const AB = { sel: new Map(), batch: null };
 
 async function loadRoster(batch) {
   const box = $("#mbBody");
   if (!batch) { box.innerHTML = `<div class="spinner">Pick a batch…</div>`; return; }
+  if (AB.batch !== batch) { AB.sel.clear(); AB.batch = batch; }
   box.innerHTML = `<div class="spinner">Loading roster…</div>`;
   const { data, error } = await sb.from("v_student_overview").select("*").eq("batch_name", batch);
   if (error) { box.innerHTML = `<div class="spinner">${esc(error.message)}</div>`; return; }
@@ -931,18 +1085,17 @@ async function loadRoster(batch) {
 
   box.innerHTML = `
     <div class="row addrow">
-      <div class="field grow"><label>Add a student</label>
+      <div class="field grow"><label>Find students</label>
         <input id="mbSearch" class="search" type="search" placeholder="Search name or roll number…" autocomplete="off"></div>
-      <div class="field"><label>Joining from</label><input id="mbStart" type="date" value="${today()}"></div>
     </div>
     <div id="mbResults"></div>
+    <div id="mbPick"></div>
     <div class="dsection">In this batch <span class="muted">— ${live.length}</span></div>
     ${live.length ? `<table><thead><tr><th>Name</th><th>Roll no.</th><th>Joined</th>
-        <th>Present/Total</th><th>Attendance</th><th></th></tr></thead><tbody>
+        <th>Present/Total</th><th>Attendance</th></tr></thead><tbody>
       ${live.map(r => `<tr><td>${esc(r.name) || "(no name)"}</td><td class="muted">${esc(r.roll_number)}</td>
         <td class="muted">${r.start_date ? fmtDate(r.start_date) : "–"}</td>
         <td>${r.present}/${r.total}</td><td>${pctPill(r.pct)}</td>
-        <td><button class="btn ghost small danger-txt" data-rm="${esc(r.roll_number)}" data-nm="${esc(r.name) || "(no name)"}">Remove</button></td>
       </tr>`).join("")}</tbody></table>`
       : `<div class="muted">No students in this batch yet.</div>`}
     ${past.length ? `<div class="dsection">Removed <span class="muted">— attendance kept</span></div>
@@ -952,31 +1105,90 @@ async function loadRoster(batch) {
         <td><button class="btn ghost small" data-re="${esc(r.roll_number)}">Put back</button></td></tr>`).join("")}
       </tbody></table>` : ""}`;
 
-  box.querySelectorAll("[data-rm]").forEach(b =>
-    b.addEventListener("click", () => removeStudent(batch, b.dataset.rm, b.dataset.nm)));
   box.querySelectorAll("[data-re]").forEach(b =>
     b.addEventListener("click", () => addStudent(batch, b.dataset.re)));
 
   const search = $("#mbSearch");
-  const inBatch = new Set((data || []).filter(r => r.is_active).map(r => r.roll_number));
+  const inBatch = new Set(live.map(r => r.roll_number));
+  let hits = [];
+
+  // The selection bar and the result list are drawn separately because ticking a
+  // box must not re-run the search, and clearing a chip must re-tick the list.
+  const drawPick = () => {
+    const n = AB.sel.size;
+    $("#mbPick").innerHTML = !n ? "" : `
+      <div class="pickbar">
+        <div class="chips">${[...AB.sel].map(([roll, nm]) =>
+          `<span class="chip">${esc(nm)}<button data-un="${esc(roll)}" title="Take off the list">×</button></span>`).join("")}</div>
+        <button class="btn" id="mbAdd">Add ${n} student${n > 1 ? "s" : ""} to ${esc(batch)}</button>
+      </div>`;
+    $("#mbPick").querySelectorAll("[data-un]").forEach(b =>
+      b.addEventListener("click", () => { AB.sel.delete(b.dataset.un); drawPick(); drawHits(); }));
+    const add = $("#mbAdd");
+    if (add) add.addEventListener("click", () => addSelected(batch));
+  };
+
+  const drawHits = () => {
+    const free = hits.filter(h => !inBatch.has(h.roll_number));
+    $("#mbResults").innerHTML = !hits.length ? ""
+      : !free.length ? `<div class="muted hint">No matching student outside this batch.</div>`
+      : `<div class="hits">${free.map(h => `
+          <label class="hit">
+            <input type="checkbox" data-pk="${esc(h.roll_number)}"${AB.sel.has(h.roll_number) ? " checked" : ""}>
+            <b>${esc(h.name) || "(no name)"}</b>
+            <span class="muted">${esc(h.roll_number)}${h.phone ? " · " + esc(h.phone) : ""}</span>
+            ${h.cur ? `<span class="pill warn">already in ${esc(h.cur)}</span>` : ""}
+          </label>`).join("")}</div>`;
+    $("#mbResults").querySelectorAll("[data-pk]").forEach(cb =>
+      cb.addEventListener("change", () => {
+        const roll = cb.dataset.pk;
+        if (cb.checked) AB.sel.set(roll, hits.find(h => h.roll_number === roll)?.name || roll);
+        else AB.sel.delete(roll);
+        drawPick();
+      }));
+  };
+
   let timer;
   search.addEventListener("input", () => {
     clearTimeout(timer);
     timer = setTimeout(async () => {
       const q = search.value.trim();
-      if (q.length < 2) { $("#mbResults").innerHTML = ""; return; }
-      const { data: hits } = await sb.from("approved_students").select("roll_number,name,phone")
-        .or(`name.ilike.%${q}%,roll_number.ilike.%${q}%`).limit(12);
-      const free = (hits || []).filter(h => !inBatch.has(h.roll_number));
-      $("#mbResults").innerHTML = !free.length
-        ? `<div class="muted hint">No matching student outside this batch.</div>`
-        : `<div class="hits">${free.map(h => `<button class="hit" data-add="${esc(h.roll_number)}">
-            <b>${esc(h.name)}</b> <span class="muted">${esc(h.roll_number)}${h.phone ? " · " + esc(h.phone) : ""}</span>
-            <span class="plus">+ Add</span></button>`).join("")}</div>`;
-      $("#mbResults").querySelectorAll("[data-add]").forEach(b =>
-        b.addEventListener("click", () => addStudent(batch, b.dataset.add)));
+      if (q.length < 2) { hits = []; drawHits(); return; }
+      const { data: found } = await sb.from("approved_students").select("roll_number,name,phone")
+        .or(`name.ilike.%${q}%,roll_number.ilike.%${q}%`).limit(20);
+      hits = found || [];
+      // Flag anyone already placed, so nobody ends up in two batches unnoticed.
+      if (hits.length) {
+        const { data: enr } = await sb.from("batch_enrollments").select("roll_number,batch_name")
+          .in("roll_number", hits.map(h => h.roll_number)).eq("is_active", true);
+        const by = new Map();
+        (enr || []).forEach(e => by.set(e.roll_number, [...(by.get(e.roll_number) || []), e.batch_name]));
+        hits.forEach(h => { h.cur = (by.get(h.roll_number) || []).join(", "); });
+      }
+      drawHits();
     }, 250);
   });
+
+  drawPick();
+}
+
+async function addSelected(batch) {
+  const picks = [...AB.sel];
+  if (!picks.length) return;
+  const btn = $("#mbAdd");
+  if (btn) { btn.disabled = true; btn.textContent = "Adding…"; }
+  const start = $("#mbStart")?.value || today();
+  const done = [], failed = [];
+  for (const [roll, nm] of picks) {
+    const { error } = await enrol(batch, roll, start);
+    (error ? failed : done).push(nm || roll);
+  }
+  AB.sel.clear();
+  toast(failed.length
+    ? `Added ${done.length}; ${failed.length} failed (${failed.join(", ")}).`
+    : `Added ${done.length} student${done.length > 1 ? "s" : ""} to ${batch}.`, !!failed.length);
+  loadRoster(batch);
+  loadUnassigned();
 }
 
 // Puts a student into a batch. Returning someone to a batch they were in before
@@ -1029,7 +1241,8 @@ async function removeStudent(batch, roll, name) {
   toast(left.length
     ? `${name} removed from ${batch}. Still in ${left.join(", ")}.`
     : `${name} removed from ${batch} — now unassigned. Attendance kept.`);
-  loadRoster(batch);
+  if ($("#mbBatch")?.value === batch) loadRoster(batch);
+  if ($("#rmBody") && RM.q) searchToRemove();
   loadUnassigned();
 }
 
