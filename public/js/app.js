@@ -777,20 +777,15 @@ async function renderBatches() {
 
     <div class="card">
       <div class="dhead"><h3>Faculty accounts</h3>
-        <span class="muted">Faculty sign in by picking their name — no password. Only an admin account needs one.</span></div>
+        <span class="muted">Faculty sign in by picking their name — no password. Each batch is taught by one faculty member.</span></div>
       <div class="row addrow">
         <div class="field grow"><label>Full name</label>
           <input id="nfName" type="text" placeholder="e.g. Umang" autocomplete="off"></div>
         <div class="field grow"><label>Email</label>
           <input id="nfEmail" type="email" placeholder="name@testbook.com" autocomplete="off"></div>
         <div class="field"><label>Batches they mark</label>
-          <select id="nfBatches" multiple size="4" style="min-width:180px"></select></div>
-        <div class="field"><label>&nbsp;</label>
-          <label class="chk"><input id="nfAdmin" type="checkbox"> Admin</label></div>
+          <select id="nfBatches" multiple size="4" style="min-width:210px"></select></div>
         <div class="field"><label>&nbsp;</label><button class="btn" id="nfGo">Add faculty</button></div>
-      </div>
-      <div id="nfAdminWarn" class="hint" hidden>
-        An admin sees every batch and signs in with the <b>shared admin password</b> — give this only to someone who should have it.
       </div>
       <div id="nfMsg" class="hint"></div>
       <div id="nfBody"><div class="spinner">Loading…</div></div>
@@ -842,7 +837,6 @@ async function renderBatches() {
   suggest();
   $("#nbGo").addEventListener("click", createBatch);
 
-  $("#nfAdmin").addEventListener("change", e => { $("#nfAdminWarn").hidden = !e.target.checked; });
   $("#nfGo").addEventListener("click", createFaculty);
 
   const sel = $("#mbBatch");
@@ -851,7 +845,7 @@ async function renderBatches() {
     const opts = batches.map(b => `<option>${esc(b)}</option>`).join("");
     sel.innerHTML = opts || `<option value="">—</option>`;
     $("#uaBatch").innerHTML = opts || `<option value="">—</option>`;
-    $("#nfBatches").innerHTML = opts;
+    FAC.batches = batches; drawFacultyBatchPicker();
     if (batches.length) loadRoster(sel.value);
     else $("#mbBody").innerHTML = `<div class="spinner">No batches yet.</div>`;
   };
@@ -874,12 +868,34 @@ async function renderBatches() {
 // Faculty sign in by picking their name off the login dropdown, so an account is
 // just a row in `faculty` plus the batches they may mark. Email is the unique
 // key, which is why a clash is reported against the email and not the name.
+//
+// Accounts made here are never admins: the admin account is the one that holds
+// the shared password, and faculty are not given those rights.
+const FAC = { batches: [], taken: new Map() };
+
+// The picker names whoever currently has each batch, because picking a taken one
+// moves it off them -- better seen before picking than in the confirmation.
+function drawFacultyBatchPicker() {
+  const sel = $("#nfBatches");
+  if (!sel) return;
+  const chosen = new Set([...sel.selectedOptions].map(o => o.value));
+  sel.innerHTML = FAC.batches.map(b => {
+    const who = FAC.taken.get(b);
+    return `<option value="${esc(b)}"${chosen.has(b) ? " selected" : ""}>${esc(b)} — ${
+      who ? esc(who) : "free"}</option>`;
+  }).join("");
+}
+
 async function loadFaculty() {
   const box = $("#nfBody");
   const { data, error } = await sb.from("faculty")
     .select("id,name,email,is_admin,is_active,faculty_batches(batch_name)").order("name");
   if (error) { box.innerHTML = `<div class="spinner">${esc(error.message)}</div>`; return; }
   const rows = data || [];
+
+  FAC.taken = new Map();
+  rows.forEach(f => (f.faculty_batches || []).forEach(b => FAC.taken.set(b.batch_name, f.name)));
+  drawFacultyBatchPicker();
   box.innerHTML = `
     <div class="dsection">Accounts <span class="muted">— ${rows.filter(f => f.is_active).length} active</span></div>
     <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Batches they mark</th></tr></thead><tbody>
@@ -897,16 +913,37 @@ async function createFaculty() {
   const msg = $("#nfMsg");
   const name = $("#nfName").value.trim();
   const email = $("#nfEmail").value.trim().toLowerCase();
-  const isAdmin = $("#nfAdmin").checked;
   const picked = [...$("#nfBatches").selectedOptions].map(o => o.value);
   if (name.length < 2) { msg.innerHTML = `<span class="err">Enter the faculty member's name.</span>`; return; }
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     msg.innerHTML = `<span class="err">Enter a valid email — it is the account's unique key.</span>`; return;
   }
 
+  // A batch has one faculty member, so anything picked that already belongs to
+  // somebody is a move, not an addition. Ask before taking it off them -- and ask
+  // BEFORE creating the account, so saying no does not leave a half-made one.
+  let moving = [];
+  if (picked.length) {
+    const { data: held } = await sb.from("faculty_batches")
+      .select("batch_name, faculty(name)").in("batch_name", picked);
+    moving = (held || []).map(h => ({ batch: h.batch_name, from: h.faculty?.name || "someone" }));
+    if (moving.length) {
+      const ok = await confirmDialog({
+        title: moving.length > 1 ? "Move these batches?" : "Move this batch?",
+        confirmLabel: "Move and add faculty",
+        body: `<p>Each batch is marked by one faculty member, so these would move to
+                 <b>${esc(name)}</b>:</p>
+               <ul class="muted">${moving.map(m =>
+                 `<li><b>${esc(m.batch)}</b> — currently ${esc(m.from)}</li>`).join("")}</ul>
+               <p class="muted">Attendance already marked is not affected.</p>`,
+      });
+      if (!ok) { msg.innerHTML = `<span class="muted">Nothing was created.</span>`; return; }
+    }
+  }
+
   $("#nfGo").disabled = true;
   const { data: made, error } = await sb.from("faculty")
-    .insert({ name, email, is_admin: isAdmin, is_active: true }).select("id").single();
+    .insert({ name, email, is_admin: false, is_active: true }).select("id").single();
   $("#nfGo").disabled = false;
   if (error) {
     msg.innerHTML = `<span class="err">${/duplicate|unique/i.test(error.message)
@@ -914,6 +951,10 @@ async function createFaculty() {
     return;
   }
   if (picked.length) {
+    // free the batches being moved first -- batch_name is unique in this table
+    if (moving.length) {
+      await sb.from("faculty_batches").delete().in("batch_name", moving.map(m => m.batch));
+    }
     const { error: be } = await sb.from("faculty_batches")
       .insert(picked.map(b => ({ faculty_id: made.id, batch_name: b })));
     // The account itself is already created, so say what did and did not stick
@@ -921,10 +962,10 @@ async function createFaculty() {
     if (be) toast(`${name} was added, but the batches did not save: ${be.message}`, true);
   }
   msg.innerHTML = `<span class="ok-txt">${esc(name)} can now sign in by picking their name.${
-    picked.length ? ` Assigned ${picked.length} batch${picked.length > 1 ? "es" : ""}.` : ""}</span>`;
+    picked.length ? ` Assigned ${picked.length} batch${picked.length > 1 ? "es" : ""}.` : ""}${
+    moving.length ? ` Moved ${moving.map(m => esc(m.batch)).join(", ")}.` : ""}</span>`;
   toast(`Faculty ${name} added.`);
   $("#nfName").value = ""; $("#nfEmail").value = "";
-  $("#nfAdmin").checked = false; $("#nfAdminWarn").hidden = true;
   [...$("#nfBatches").options].forEach(o => o.selected = false);
   loadFaculty();
   // the Create-a-batch picker should offer the new person straight away
@@ -1061,10 +1102,12 @@ async function createBatch() {
   // order to put unassigned students into it, so it has to show up there too.
   const batches = await myBatches();
   const opts = batches.map(b => `<option>${esc(b)}</option>`).join("");
-  const sel = $("#mbBatch"), ua = $("#uaBatch"), nf = $("#nfBatches");
+  const sel = $("#mbBatch"), ua = $("#uaBatch");
   sel.innerHTML = opts; sel.value = name;
   if (ua) { ua.innerHTML = opts; ua.value = name; }
-  if (nf) nf.innerHTML = opts;
+  FAC.batches = batches;
+  if (facId) FAC.taken.set(name, $("#nbFac").selectedOptions[0]?.text || "");
+  drawFacultyBatchPicker();
   loadRoster(name);
 }
 
